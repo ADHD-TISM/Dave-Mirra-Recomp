@@ -5,7 +5,15 @@
 # DIST=<folder> builds into another folder; a relative one is taken from the folder this is run from.
 # RELEASE_TAG=<version> (launcher/release.sh sets it) packs that project version in: RecompLauncher's setup step
 # ("prepare") then installs exactly it, not the newest one.
+# PYI_SRC=<a PyInstaller source tree> builds with that PyInstaller and its bootloader, built from source by
+# launcher/build_bootloader.sh (fewer false alarms from virus scanners than the prebuilt one). Without it, the
+# installed PyInstaller is used, as before.
 set -e
+if [ -n "$PYI_SRC" ]; then
+    [ -f "$PYI_SRC/PyInstaller/bootloader/Windows-64bit-intel/runw.exe" ] || { echo "no bootloader in $PYI_SRC (run launcher/build_bootloader.sh)" >&2; exit 2; }
+    PYTHONPATH=$(cygpath -w "$PYI_SRC" 2>/dev/null || echo "$PYI_SRC")
+    export PYTHONPATH
+fi
 OUT=${DIST:-$(dirname "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)   # CDPATH off: the folder itself, and cd prints nothing
