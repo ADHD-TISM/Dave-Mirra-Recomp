@@ -1858,9 +1858,11 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     finally:
         if out:
             out.close()                # the game has its own handle now
-    log("started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else ""))
+    started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
     if not wait:
+        log(started)
         return None
+    _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
     code = wait_for_game(proc, log)
     if out and P.data:   # RecompLauncher sends the newest .log at the top of its data folder with a crash report
         try:
@@ -1902,13 +1904,20 @@ def wait_for_game(proc, log):
                 gone = k32.WaitForMultipleObjects(2, both, False, 0xFFFFFFFF) == 1   # WAIT_OBJECT_0 + 1: the starter
             if gone:
                 # close first, then say so: the starter's end may have taken this program's output with it
-                close_windows(proc.pid)
+                end = time.monotonic() + CLOSE_WAIT
+                asked = close_windows(proc.pid)
                 _try_log(log, "the program that started this one has ended: closing the game")
-                try:
-                    return proc.wait(CLOSE_WAIT)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    _try_log(log, "the game did not close within %d s: it was ended" % CLOSE_WAIT)
+                while True:
+                    try:   # a game still starting has no window yet: ask again every half second until it has one
+                        return proc.wait(max(0.0, end - time.monotonic()) if asked else 0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if time.monotonic() >= end:
+                        break
+                    if not asked:
+                        asked = close_windows(proc.pid)
+                proc.kill()
+                _try_log(log, "the game did not close within %d s: it was ended" % CLOSE_WAIT)
         return proc.wait()
     finally:
         for h in (starter, game):

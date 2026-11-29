@@ -540,7 +540,8 @@ def close_with_starter():
                  ("a game that does not close", stuck, None, 2, "ends"),
                  ("a game that ends first", "import sys; sys.exit(3)", 3, 0, "stays"),
                  ("the starter gone before the wait", game, 0, 1, "gone"),
-                 ("no one reads the output any more", game, 0, 0, "bad log"))
+                 ("no one reads the output any more", game, 0, 0, "bad log"),
+                 ("a game that does not close, no one reads the output", stuck, None, 0, "bad log"))
         for name, code, want_rc, want_lines, how in cases:
             starter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             proc = subprocess.Popen([sys.executable, "-c", code])
@@ -550,8 +551,8 @@ def close_with_starter():
             if how == "bad log":
                 def log(_text):
                     raise OSError(22, "Invalid argument")
-            if how != "stays":
-                time.sleep(2)                                   # its window is up
+            if how in ("ends", "bad log"):
+                time.sleep(2)   # its window is up ("gone": not yet, so the launcher must ask again once it is)
             if how in ("ends", "bad log"):
                 threading.Timer(0.5, starter.kill).start()
             t0 = time.time()
