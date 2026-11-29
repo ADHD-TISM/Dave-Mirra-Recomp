@@ -524,11 +524,43 @@ def helpers():
     keys = [k for k, _l, _ok, _t in dml.status(P, C)]
     check("a .chd disc adds the 'written out' row to the status", "chd" in keys, repr(keys))
 
+def close_with_starter():
+    """RecompLauncher's Close Game ends only the packed launcher's starter (PyInstaller's bootloader): the launcher
+    under it asks the game to close then, and ends a game that does not close. A game that ends first is waited for."""
+    if not dml.WINDOWS:
+        return
+    import subprocess, threading
+    game = "import tkinter as tk; r = tk.Tk(); r.after(60000, r.destroy); r.mainloop()"
+    stuck = ("import tkinter as tk; r = tk.Tk(); r.protocol('WM_DELETE_WINDOW', lambda: None); "
+             "r.after(60000, r.destroy); r.mainloop()")
+    old = (os.getppid, dml.FROZEN, dml.CLOSE_WAIT)
+    dml.FROZEN, dml.CLOSE_WAIT = True, 3
+    try:
+        for name, code, want_rc, want_lines in (("a game that closes", game, 0, 1), ("a game that does not close", stuck, None, 2),
+                                                ("a game that ends first", "import sys; sys.exit(3)", 3, 0)):
+            starter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            proc = subprocess.Popen([sys.executable, "-c", code])
+            os.getppid = lambda: starter.pid
+            lines = []
+            if want_lines:
+                time.sleep(2)                                   # its window is up
+                threading.Timer(0.5, starter.kill).start()
+            t0 = time.time()
+            rc = dml.wait_for_game(proc, lines.append)
+            took = time.time() - t0
+            alive = starter.poll() is None
+            starter.kill(); starter.wait()
+            check("starter ended: %s" % name, len(lines) == want_lines and (want_rc is None or rc == want_rc) and took < 8
+                  and alive == (want_lines == 0), "rc %r, %.1f s, %r" % (rc, took, lines))
+    finally:
+        os.getppid, dml.FROZEN, dml.CLOSE_WAIT = old
+
 tk.Tk.mainloop = driver
 dml.gui(T)
 run_log()
 lone_script()
 new_paths()
 helpers()
+close_with_starter()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

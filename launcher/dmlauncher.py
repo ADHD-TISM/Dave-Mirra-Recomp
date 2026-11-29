@@ -1861,13 +1861,79 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     log("started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else ""))
     if not wait:
         return None
-    code = proc.wait()
+    code = wait_for_game(proc, log)
     if out and P.data:   # RecompLauncher sends the newest .log at the top of its data folder with a crash report
         try:
             shutil.copyfile(os.path.join(P.home, RUN_LOG), os.path.join(P.data, RUN_LOG))
         except OSError as e:
             log("could not copy %s to %s: %s" % (RUN_LOG, P.data, e))
     return code
+
+
+CLOSE_WAIT = 10     # seconds the game gets to close by itself when the starter ended, before it is ended
+
+
+def wait_for_game(proc, log):
+    """Wait until the game ends; return its exit code. The packed Windows launcher runs as two processes: a small
+    starter (PyInstaller's bootloader), which RecompLauncher starts, and this one under it. RecompLauncher's Close Game
+    ends only the starter, so this one watches it too: when the starter ends, the game is asked to close (as by its
+    window's close button), and ended if it is still running CLOSE_WAIT seconds later."""
+    if not (WINDOWS and FROZEN):
+        return proc.wait()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32")
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.WaitForMultipleObjects.restype = wintypes.DWORD
+        k32.WaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE), wintypes.BOOL,
+                                               wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    except (OSError, AttributeError, ImportError):
+        return proc.wait()
+    starter = k32.OpenProcess(0x00100000, False, os.getppid())   # SYNCHRONIZE
+    game = k32.OpenProcess(0x00100000, False, proc.pid)
+    try:
+        if starter and game:
+            both = (wintypes.HANDLE * 2)(game, starter)
+            if k32.WaitForMultipleObjects(2, both, False, 0xFFFFFFFF) == 1:   # WAIT_OBJECT_0 + 1: the starter ended
+                log("the program that started this one has ended: closing the game")
+                close_windows(proc.pid)
+                try:
+                    return proc.wait(CLOSE_WAIT)
+                except subprocess.TimeoutExpired:
+                    log("the game did not close within %d s: ending it" % CLOSE_WAIT)
+                    proc.kill()
+        return proc.wait()
+    finally:
+        for h in (starter, game):
+            if h:
+                k32.CloseHandle(h)
+
+
+def close_windows(pid):
+    """Windows: ask each visible top-level window of process pid to close (WM_CLOSE). Returns how many there were."""
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32")
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    each_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    u32.EnumWindows.argtypes = [each_type, wintypes.LPARAM]
+    found = []
+
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and u32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+    u32.EnumWindows(each_type(each), 0)
+    for h in found:
+        u32.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
+    return len(found)
 
 
 def desktop_entry_text(P, disc_path, name):
