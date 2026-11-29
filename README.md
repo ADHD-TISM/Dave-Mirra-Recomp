@@ -186,11 +186,6 @@ on Linux into `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `
 runtime>`, an AppImage of the same files (build it on Ubuntu 22.04 or another system with glibc 2.35 or older, so it runs
 on newer ones; the packaged Linux launcher runs the code translator with the system's `python3`, and an AppImage started
 by itself keeps its folders next to the AppImage file).
-For a Windows release, build PyInstaller's bootloader from source first, so the launcher does not carry the prebuilt
-one that virus scanners flag in many other programs: `sh launcher/build_bootloader.sh` (downloads the pinned PyInstaller
-source from PyPI, about 4.4 MB, checks its SHA-256 and builds it with MinGW-w64 gcc), then
-`PYI_SRC=build/pyinstaller-src/pyinstaller-6.22.3 sh launcher/release.sh <version>`. On VirusTotal the v1.2.4 launcher
-built this way was flagged by 1 engine of 66.
 The player picks their disc image there; its setup step runs
 `"Dave Mirra Freestyle BMX.exe" prepare --dmbmx=<.cue> --maxremix=<.cue> --accept-downloads`, which downloads the
 compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the games without a
@@ -205,6 +200,12 @@ setting is passed on its command line. Started by RecompLauncher (any `RECOMPLAU
 gamepad alone (no buttons, no rumble) while another window has taken the front from it, such as RecompLauncher's overlay;
 started any other way, a gamepad also works with the window behind others, as before.
 Started without these words, the launcher opens its window as before.
+
+For a Windows release, build PyInstaller's bootloader from source first, so the launcher does not carry the prebuilt
+one that virus scanners flag in many other programs: `sh launcher/build_bootloader.sh` (downloads the pinned PyInstaller
+source from PyPI, about 4.4 MB, checks its SHA-256 and builds it with MinGW-w64 gcc), then
+`PYI_SRC=build/pyinstaller-src/pyinstaller-6.22.3 sh launcher/release.sh <version>`. On VirusTotal the v1.2.4 launcher
+built this way was flagged by 1 engine of 66.
 
 ### Recomp Achievements
 

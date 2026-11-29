@@ -7,12 +7,17 @@
 # ("prepare") then installs exactly it, not the newest one.
 # PYI_SRC=<a PyInstaller source tree> builds with that PyInstaller and its bootloader, built from source by
 # launcher/build_bootloader.sh (fewer false alarms from virus scanners than the prebuilt one). Without it, the
-# installed PyInstaller is used, as before.
+# installed PyInstaller is used, as before. Windows releases only; it replaces any PYTHONPATH.
 set -e
 if [ -n "$PYI_SRC" ]; then
+    SRC_DIR=$(CDPATH= cd -- "$PYI_SRC" 2>/dev/null && pwd) || { echo "no folder $PYI_SRC" >&2; exit 2; }
+    PYI_SRC=$SRC_DIR   # absolute: the build below runs from another folder
     [ -f "$PYI_SRC/PyInstaller/bootloader/Windows-64bit-intel/runw.exe" ] || { echo "no bootloader in $PYI_SRC (run launcher/build_bootloader.sh)" >&2; exit 2; }
     PYTHONPATH=$(cygpath -w "$PYI_SRC" 2>/dev/null || echo "$PYI_SRC")
     export PYTHONPATH
+    # fail rather than quietly build with the installed PyInstaller and its prebuilt bootloader
+    ${PYTHON:-python} -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
+      || { echo "PyInstaller is not taken from $PYI_SRC" >&2; exit 2; }
 fi
 OUT=${DIST:-$(dirname "$0")/dist}
 mkdir -p "$OUT"
