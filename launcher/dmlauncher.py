@@ -1883,7 +1883,7 @@ def wait_for_game(proc, log):
     try:
         import ctypes
         from ctypes import wintypes
-        k32 = ctypes.WinDLL("kernel32")
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.OpenProcess.restype = wintypes.HANDLE
         k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k32.WaitForMultipleObjects.restype = wintypes.DWORD
@@ -1893,23 +1893,34 @@ def wait_for_game(proc, log):
     except (OSError, AttributeError, ImportError):
         return proc.wait()
     starter = k32.OpenProcess(0x00100000, False, os.getppid())   # SYNCHRONIZE
+    gone = not starter and ctypes.get_last_error() == 87          # ERROR_INVALID_PARAMETER: no such process any more
     game = k32.OpenProcess(0x00100000, False, proc.pid)
     try:
-        if starter and game:
-            both = (wintypes.HANDLE * 2)(game, starter)
-            if k32.WaitForMultipleObjects(2, both, False, 0xFFFFFFFF) == 1:   # WAIT_OBJECT_0 + 1: the starter ended
-                log("the program that started this one has ended: closing the game")
+        if game and (starter or gone):
+            if not gone:
+                both = (wintypes.HANDLE * 2)(game, starter)
+                gone = k32.WaitForMultipleObjects(2, both, False, 0xFFFFFFFF) == 1   # WAIT_OBJECT_0 + 1: the starter
+            if gone:
+                # close first, then say so: the starter's end may have taken this program's output with it
                 close_windows(proc.pid)
+                _try_log(log, "the program that started this one has ended: closing the game")
                 try:
                     return proc.wait(CLOSE_WAIT)
                 except subprocess.TimeoutExpired:
-                    log("the game did not close within %d s: ending it" % CLOSE_WAIT)
                     proc.kill()
+                    _try_log(log, "the game did not close within %d s: it was ended" % CLOSE_WAIT)
         return proc.wait()
     finally:
         for h in (starter, game):
             if h:
                 k32.CloseHandle(h)
+
+
+def _try_log(log, text):
+    try:
+        log(text)
+    except (OSError, ValueError):   # no one reads this program's output any more
+        pass
 
 
 def close_windows(pid):
