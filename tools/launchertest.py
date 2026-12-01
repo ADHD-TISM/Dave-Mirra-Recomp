@@ -634,7 +634,7 @@ def watch_or_job():
                 ("one-folder, an older game", True, (None, "k"), True, True, False, True),
                 ("one-folder, an older game, no job", True, (None, "k"), True, False, False, True),
                 ("one-folder, rebuilt by an older launcher since", True, ("k", "k2"), True, True, False, True),
-                ("one-folder, a flag from 07c9100's launcher", True, (True, "k"), True, True, False, True),
+                ("one-folder, a v1.2.7 flag whose source cannot be read", True, (True, "k"), True, True, False, True),
                 ("the window's own Play", True, ("k", "k"), False, True, False, False),
                 ("a one-file launcher", False, ("k", "k"), True, True, False, False)):
             dml.ONE_FOLDER = one
@@ -735,9 +735,11 @@ def watch_or_job():
         real_bk, real_sw = dml.build_key, dml._source_watches
         dml.ONE_FOLDER = True
         try:
-            for name, key_now, watches, want in (("the same source, which watches", "k", True, True),
-                                                 ("the source changed since", "k2", True, False),
-                                                 ("a source that does not watch", "k", False, False)):
+            # the flag afterwards: settled to the key (watches) or None (does not) when built from the source there now;
+            # left as it is when the source changed since (the next build settles it)
+            for name, key_now, watches, want, want_flag in (("the same source, which watches", "k", True, True, "k"),
+                                                            ("the source changed since", "k2", True, False, True),
+                                                            ("a source that does not watch", "k", False, False, None)):
                 dml.build_key, dml._source_watches = (lambda p, k=key_now: k), (lambda p, w=watches: w)
                 C = Cfg(debug_console=False, debug_flags=[], build_watch=True, build_key="k")
                 seen.clear(); calls = []
@@ -746,7 +748,7 @@ def watch_or_job():
                 let_go()
                 got = (seen.get("env") or {}).get("DMRECOMP_WATCH_PID") == str(os.getpid())
                 check("play: a v1.2.7 flag, %s" % name, got == want and bool(calls) != want
-                      and (C["build_watch"] == "k") == want, "watch %r, job %r, flag %r" % (got, bool(calls), C["build_watch"]))
+                      and C["build_watch"] == want_flag, "watch %r, job %r, flag %r" % (got, bool(calls), C["build_watch"]))
         finally:
             dml.build_key, dml._source_watches = real_bk, real_sw
     finally:

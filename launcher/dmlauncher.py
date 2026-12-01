@@ -1874,8 +1874,8 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         # (build_key is the hash of that source); then it is stored the new way, so this is done once
         try:
             bk = build_key(P)
-            if C.get("build_key") == bk and _source_watches(P):
-                C.set("build_watch", bk)
+            if C.get("build_key") == bk:   # built from the source there now: settled either way, never hashed again
+                C.set("build_watch", bk if _source_watches(P) else None)
         except (OSError, Fail):
             pass
     watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
@@ -1960,7 +1960,6 @@ def _publish_and_wait(P, proc, log, started, tie, job, ident):
         top = os.path.join(P.data, RUN_LOG)
         tmp = None
         try:
-            # a file made new for this run alone (mkstemp: never an existing name or another run's link)
             with open(os.path.join(P.home, RUN_LOG), "rb") as src:
                 if not os.path.samestat(os.fstat(src.fileno()), ident):
                     raise OSError("the game's log is no longer this run's (another start has moved it aside)")
