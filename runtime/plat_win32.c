@@ -153,14 +153,21 @@ int plat_wants_fullscreen(void) { return 0; }
    the window exists there is nothing to keep, so the game just ends. Set up at the very start (plat_watch_program),
    read once; without the variable nothing changes. */
 #define WATCH_WAIT_MS 10000
+/* The watch thread's own lines go straight to the stderr handle, not through stdio: a game that hangs while it holds
+   the C library's stderr lock must not stop the watch from closing or ending it. */
+static void watch_say(const char *s) {
+    HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD n;
+    if (e && e != INVALID_HANDLE_VALUE) WriteFile(e, s, (DWORD)strlen(s), &n, NULL);
+}
 static DWORD WINAPI watch_program(LPVOID p) {
     WaitForSingleObject((HANDLE)p, INFINITE);
-    fprintf(stderr, "[launcher gone] the program that started the game has ended: closing the game\n");
     HWND w = *(HWND volatile *)&wnd;   /* one read: the window the main thread made, or none yet */
-    if (!w) { fprintf(stderr, "[launcher gone] no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
-    PostMessageA(w, WM_CLOSE, 0, 0);
+    if (!w) { watch_say("[launcher gone] the program that started the game has ended, and there is no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
+    PostMessageA(w, WM_CLOSE, 0, 0);   /* first the close, then the line about it */
+    watch_say("[launcher gone] the program that started the game has ended: closing the game\n");
     Sleep(WATCH_WAIT_MS);
-    fprintf(stderr, "[launcher gone] the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
+    watch_say("[launcher gone] the game did not close within 10 s: it was ended\n");   /* WATCH_WAIT_MS */
     TerminateProcess(GetCurrentProcess(), 1);
     return 0;
 }

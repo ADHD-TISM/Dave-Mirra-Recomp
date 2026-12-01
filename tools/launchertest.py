@@ -589,7 +589,8 @@ def one_folder():
     with open(os.path.join(os.path.dirname(os.path.abspath(SRC)), "..", "runtime", "plat_win32.c"), "rb") as f:
         check("the project's own front end watches", b"DMRECOMP_WATCH_PID" in f.read())
     import inspect
-    check("compile_game records whether the game watches", 'C.set("build_watch", _source_watches(P))' in inspect.getsource(dml.compile_game))
+    check("compile_game records whether the game watches, for this build only",
+          'C.set("build_watch", bk if _source_watches(P) else None)' in inspect.getsource(dml.compile_game))
 
 def watch_or_job():
     """play() in a one-folder launcher: a game that watches gets DMRECOMP_WATCH_PID and no job; an older game gets the
@@ -604,27 +605,43 @@ def watch_or_job():
         pid = 0
         def __init__(self, args, **kw):
             seen["env"] = kw.get("env")
-    old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER)
+    old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER, os.environ.get("DMRECOMP_WATCH_PID"))
     dml.subprocess.Popen, dml.wait_for_game = FakeGame, lambda proc, log: 0
+    os.environ["DMRECOMP_WATCH_PID"] = "999999"   # given to this launcher by someone: never passed on as it is
     try:
+        # watch: build_watch, build_key; a stale flag (an older launcher rebuilt the game since) means no watch
         for name, one, watch, wait, job_made, want_env, want_job in (
-                ("one-folder, a game that watches", True, True, True, True, True, False),
-                ("one-folder, an older game", True, False, True, True, False, True),
-                ("one-folder, an older game, no job", True, False, True, False, False, True),
-                ("the window's own Play", True, True, False, True, False, False),
-                ("a one-file launcher", False, True, True, True, False, False)):
+                ("one-folder, a game that watches", True, ("k", "k"), True, True, True, False),
+                ("one-folder, an older game", True, (None, "k"), True, True, False, True),
+                ("one-folder, an older game, no job", True, (None, "k"), True, False, False, True),
+                ("one-folder, rebuilt by an older launcher since", True, ("k", "k2"), True, True, False, True),
+                ("one-folder, a flag from 07c9100's launcher", True, (True, "k"), True, True, False, True),
+                ("the window's own Play", True, ("k", "k"), False, True, False, False),
+                ("a one-file launcher", False, ("k", "k"), True, True, False, False)):
             dml.ONE_FOLDER = one
             seen.clear(); calls = []; said = []
             dml.end_with_us = lambda proc: calls.append(proc) or (0x7FFFFFF3 if job_made else None)   # odd: never a real handle
-            C = {"debug_console": False, "debug_flags": [], "build_watch": watch}
+            C = {"debug_console": False, "debug_flags": [], "build_watch": watch[0], "build_key": watch[1]}
             dml.play(P, C, game, said.append, wait=wait)
-            env = seen.get("env")
-            got_env = bool(env) and env.get("DMRECOMP_WATCH_PID") == str(os.getpid())
+            env = seen.get("env") or {}
+            got_env = env.get("DMRECOMP_WATCH_PID") == str(os.getpid())
+            leaked = env.get("DMRECOMP_WATCH_PID") == "999999"
             warned = any("could not be tied" in s for s in said)
-            check("play: %s" % name, got_env == want_env and bool(calls) == want_job and warned == (want_job and not job_made),
-                  "env %r, job %r, said %r" % (got_env, bool(calls), said))
+            check("play: %s" % name, got_env == want_env and not leaked and bool(calls) == want_job
+                  and warned == (want_job and not job_made), "env %r, leaked %r, job %r, said %r" % (got_env, leaked, bool(calls), said))
+        # the log at the top of the data folder is this run's log from the start (Close Game may end us before a copy)
+        dml.ONE_FOLDER = False
+        P.data = os.path.join(T, "linkdata"); os.makedirs(P.data, exist_ok=True)
+        open(os.path.join(P.data, dml.RUN_LOG), "w").write("an older run\n")
+        dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
+        check("run: the data folder's log is this run's, from the start", os.path.isfile(top) and os.path.samefile(top, cur)
+              and "an older run" not in open(top).read(), open(top).read()[:60] if os.path.isfile(top) else "missing")
+        P.data = None
     finally:
-        dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old
+        dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old[:4]
+        if old[4] is None: os.environ.pop("DMRECOMP_WATCH_PID", None)
+        else: os.environ["DMRECOMP_WATCH_PID"] = old[4]
 
 tk.Tk.mainloop = driver
 dml.gui(T)

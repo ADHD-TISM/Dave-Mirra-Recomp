@@ -1565,8 +1565,9 @@ def compile_game(P, C, log, progress=None):
     except OSError:
         os.remove(tmp)
         raise Fail("%s is in use: close the game and build again" % EXE_FILE)
-    C.set("build_watch", _source_watches(P))   # the game can close itself when this launcher ends (play)
-    C.set("build_key", build_key(P))
+    bk = build_key(P)
+    C.set("build_watch", bk if _source_watches(P) else None)   # this build can close itself when the launcher ends (play)
+    C.set("build_key", bk)
     log("game built: %s" % P.exe)
 
 
@@ -1866,8 +1867,26 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             out = None
     # one-folder, with a game that can watch this process (built from v1.2.7 source or newer): it closes itself when
     # this process ends (plat_win32.c plat_watch_program). An older game is put in a job below instead.
-    watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch"))
-    env = dict(os.environ, DMRECOMP_WATCH_PID=str(os.getpid())) if watched else None
+    # build_watch holds the build_key of the build that watches: a rebuild by an older launcher (which keeps the key
+    # but not its meaning) changes build_key, so that game gets the job again
+    watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
+    # never pass on a DMRECOMP_WATCH_PID this launcher was itself given: the game would watch a stranger
+    env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
+    if watched:
+        env["DMRECOMP_WATCH_PID"] = str(os.getpid())
+    # RecompLauncher sends the newest .log at the top of its data folder with a crash report. The top file is a second
+    # name for this run's log from the start, so it is current even when Close Game ends this launcher before the copy
+    # at the end (that copy is for a disk where a second name cannot be made).
+    linked = False
+    if out and P.data:
+        top = os.path.join(P.data, RUN_LOG)
+        try:
+            if os.path.lexists(top):
+                os.remove(top)
+            os.link(os.path.join(P.home, RUN_LOG), top)
+            linked = True
+        except (OSError, AttributeError, NotImplementedError):
+            pass
     try:
         if out:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -1895,7 +1914,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         if job:
             import ctypes
             ctypes.windll.kernel32.CloseHandle(job)
-    if out and P.data:   # RecompLauncher sends the newest .log at the top of its data folder with a crash report
+    if out and P.data and not linked:
         try:
             shutil.copyfile(os.path.join(P.home, RUN_LOG), os.path.join(P.data, RUN_LOG))
         except OSError as e:
