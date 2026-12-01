@@ -605,13 +605,25 @@ def watch_or_job():
         pid = 0
         def __init__(self, args, **kw):
             seen["env"] = kw.get("env")
+            out = kw.get("stdout")
+            if seen.get("hold", True) and hasattr(out, "fileno"):   # holds the log open as the real game does,
+                seen["held"] = os.dup(out.fileno())                  # until the stand-in for wait_for_game returns
 
     def running(proc, log):   # stands in for wait_for_game: what the data folder's log is while the game runs
-        if P.data:            # (Close Game may end the launcher at any moment now)
-            top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
-            seen["top_is_ours"] = os.path.isfile(top) and os.path.samefile(top, cur)
-            seen["top_text"] = open(top).read() if os.path.isfile(top) else None
+        try:
+            if P.data:        # (Close Game may end the launcher at any moment now)
+                top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
+                seen["top_is_ours"] = os.path.isfile(top) and os.path.samefile(top, cur)
+                seen["top_text"] = open(top).read() if os.path.isfile(top) else None
+        finally:
+            if "held" in seen:
+                os.write(seen["held"], b"[game] a line written while it ran\n")
+                os.close(seen.pop("held"))
         return 0
+
+    def let_go():   # a run that does not wait (the window's own Play) never reaches running(): the stand-in lets go here
+        if "held" in seen:
+            os.close(seen.pop("held"))
     old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER, os.environ.get("DMRECOMP_WATCH_PID"))
     dml.subprocess.Popen, dml.wait_for_game = FakeGame, running
     os.environ["DMRECOMP_WATCH_PID"] = "999999"   # given to this launcher by someone: never passed on as it is
@@ -630,6 +642,7 @@ def watch_or_job():
             dml.end_with_us = lambda proc: calls.append(proc) or (0x7FFFFFF3 if job_made else None)   # odd: never a real handle
             C = {"debug_console": False, "debug_flags": [], "build_watch": watch[0], "build_key": watch[1]}
             dml.play(P, C, game, said.append, wait=wait)
+            let_go()
             env = seen.get("env") or {}
             got_env = env.get("DMRECOMP_WATCH_PID") == str(os.getpid())
             leaked = "DMRECOMP_WATCH_PID" in env and not got_env   # unwatched: no variable at all
@@ -645,6 +658,10 @@ def watch_or_job():
         dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
         check("run: the data folder's log is this run's while the game runs", seen.get("top_is_ours") is True
               and "an older run" not in (seen.get("top_text") or ""), repr(seen.get("top_text"))[:60])
+        entry = [e for e in os.scandir(P.data) if e.name == dml.RUN_LOG]
+        check("run: the game's lines are in the data folder's log, and its listing shows their size",
+              "written while it ran" in open(top).read() and entry and entry[0].stat().st_size == os.path.getsize(cur),
+              "%r vs %r" % (entry[0].stat().st_size if entry else None, os.path.getsize(cur)))
         # a second start moves this run's log aside before it is linked: the other run's log is never published as ours
         os.remove(top); open(top, "w").write("an older run\n")
         real_link = dml.os.link
@@ -653,6 +670,7 @@ def watch_or_job():
             return real_link(a, b)
         dml.os.link = moved_aside_first
         seen.clear()
+        seen["hold"] = False   # a log can only be moved aside once its game has let go of it (Windows refuses otherwise)
         try:
             dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
         finally:
@@ -710,7 +728,29 @@ def watch_or_job():
               and not [n for n in os.listdir(P.data) if n.endswith(".new")] and any("could not copy" in s for s in said),
               "%r %r" % (os.listdir(P.data), said[-1:]))
         P.data = None
+        # v1.2.7's launcher stored build_watch = True: upgraded once when the game was built from the source there now
+        class Cfg(dict):
+            def set(self, k, v):
+                self[k] = v
+        real_bk, real_sw = dml.build_key, dml._source_watches
+        dml.ONE_FOLDER = True
+        try:
+            for name, key_now, watches, want in (("the same source, which watches", "k", True, True),
+                                                 ("the source changed since", "k2", True, False),
+                                                 ("a source that does not watch", "k", False, False)):
+                dml.build_key, dml._source_watches = (lambda p, k=key_now: k), (lambda p, w=watches: w)
+                C = Cfg(debug_console=False, debug_flags=[], build_watch=True, build_key="k")
+                seen.clear(); calls = []
+                dml.end_with_us = lambda proc: calls.append(proc) or 0x7FFFFFF3
+                dml.play(P, C, game, [].append, wait=True)
+                let_go()
+                got = (seen.get("env") or {}).get("DMRECOMP_WATCH_PID") == str(os.getpid())
+                check("play: a v1.2.7 flag, %s" % name, got == want and bool(calls) != want
+                      and (C["build_watch"] == "k") == want, "watch %r, job %r, flag %r" % (got, bool(calls), C["build_watch"]))
+        finally:
+            dml.build_key, dml._source_watches = real_bk, real_sw
     finally:
+        P.data = None
         dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old[:4]
         if old[4] is None: os.environ.pop("DMRECOMP_WATCH_PID", None)
         else: os.environ["DMRECOMP_WATCH_PID"] = old[4]

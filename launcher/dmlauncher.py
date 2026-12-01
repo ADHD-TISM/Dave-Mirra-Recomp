@@ -1870,6 +1870,15 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     # this process ends (plat_win32.c plat_watch_program). An older game is put in a job below instead.
     # build_watch holds the build_key of the build that watches: a rebuild by an older launcher (which keeps the key
     # but not its meaning) changes build_key, so that game gets the job again
+    if wait and ONE_FOLDER and WINDOWS and C.get("build_watch") is True:
+        # v1.2.7's launcher stored True: still right when the game was built from the source there now, which watches
+        # (build_key is the hash of that source); then it is stored the new way, so this is done once
+        try:
+            bk = build_key(P)
+            if C.get("build_key") == bk and _source_watches(P):
+                C.set("build_watch", bk)
+        except (OSError, Fail):
+            pass
     watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
     # never pass on a DMRECOMP_WATCH_PID this launcher was itself given: the game would watch a stranger
     env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
@@ -1939,6 +1948,14 @@ def _publish_and_wait(P, proc, log, started, tie, job, ident):
     if tie and not job:
         _try_log(log, "the game could not be tied to this launcher: Close Game in RecompLauncher will not end it")
     code = wait_for_game(proc, log)
+    if linked:
+        # a folder listing keeps the size and time of the name a file was written through: the game wrote through its
+        # own folder's name, so the data folder's entry is brought up to date by opening the file by that name once
+        try:
+            with open(os.path.join(P.data, RUN_LOG), "rb"):
+                pass
+        except OSError:
+            pass
     if ident is not None and not linked:
         # copied to a new file that then takes the name: writing into the old name could write through another run's link
         top = os.path.join(P.data, RUN_LOG)
@@ -1951,6 +1968,10 @@ def _publish_and_wait(P, proc, log, started, tie, job, ident):
                 fd, tmp = tempfile.mkstemp(prefix=RUN_LOG + ".", suffix=".new", dir=P.data)
                 with os.fdopen(fd, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+            if not WINDOWS:   # mkstemp makes it owner-only (0600): readable as a plain copy would be
+                mask = os.umask(0)
+                os.umask(mask)
+                os.chmod(tmp, 0o644 & ~mask)
             os.replace(tmp, top)
             tmp = None
         except OSError as e:
