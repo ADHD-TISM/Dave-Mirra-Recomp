@@ -1883,12 +1883,23 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
     finally:
         if out:
+            ident = os.fstat(out.fileno())   # this run's log file, to know it again under its names below
             out.close()                # the game has its own handle now
+    started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
+    if not wait:
+        log(started)
+        return None
+    # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
+    # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
+    # it can close itself. Made first, before anything that can take time (the log's link below).
+    tie = WINDOWS and ONE_FOLDER and not watched
+    job = end_with_us(proc) if tie else None
     # RecompLauncher sends the newest .log at the top of its data folder with a crash report. Once the game has
     # started (a game that did not start leaves the last report alone), the top file becomes a second name for this
     # run's log, so it is current even when Close Game ends this launcher before the copy at the end (that copy is for
     # a disk where a second name cannot be made). The link is made under a temporary name and put in place in one
-    # step: where links cannot be made, the last report stays until the copy replaces it.
+    # step: where links cannot be made, the last report stays until the copy replaces it. A log that is no longer this
+    # run's (a second start moved it aside meanwhile) is never published.
     linked = False
     if out and P.data:
         top = os.path.join(P.data, RUN_LOG)
@@ -1897,23 +1908,16 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         try:
             os.link(os.path.join(P.home, RUN_LOG), tmp)   # fails if the name exists: then nothing of ours is there
             made = True
-            os.replace(tmp, top)
-            linked = True
+            if os.path.samestat(os.stat(tmp), ident):
+                os.replace(tmp, top)
+                linked = True
         except (OSError, AttributeError, NotImplementedError):
-            if made:   # only the name this run made is removed
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-    started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
-    if not wait:
-        log(started)
-        return None
-    # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
-    # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
-    # it can close itself.
-    tie = WINDOWS and ONE_FOLDER and not watched
-    job = end_with_us(proc) if tie else None
+            pass
+        if made and not linked:   # only the name this run made is removed
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     try:
         _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
         if tie and not job:
@@ -1929,9 +1933,12 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         tmp = None
         try:
             # a file made new for this run alone (mkstemp: never an existing name or another run's link)
-            fd, tmp = tempfile.mkstemp(prefix=RUN_LOG + ".", suffix=".new", dir=P.data)
-            with os.fdopen(fd, "wb") as dst, open(os.path.join(P.home, RUN_LOG), "rb") as src:
-                shutil.copyfileobj(src, dst)
+            with open(os.path.join(P.home, RUN_LOG), "rb") as src:
+                if not os.path.samestat(os.fstat(src.fileno()), ident):
+                    raise OSError("the game's log is no longer this run's (another start has moved it aside)")
+                fd, tmp = tempfile.mkstemp(prefix=RUN_LOG + ".", suffix=".new", dir=P.data)
+                with os.fdopen(fd, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
             os.replace(tmp, top)
             tmp = None
         except OSError as e:

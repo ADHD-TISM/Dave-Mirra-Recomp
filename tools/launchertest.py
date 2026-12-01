@@ -645,6 +645,22 @@ def watch_or_job():
         dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
         check("run: the data folder's log is this run's while the game runs", seen.get("top_is_ours") is True
               and "an older run" not in (seen.get("top_text") or ""), repr(seen.get("top_text"))[:60])
+        # a second start moves this run's log aside before it is linked: the other run's log is never published as ours
+        os.remove(top); open(top, "w").write("an older run\n")
+        real_link = dml.os.link
+        def moved_aside_first(a, b):   # the second start moves the log aside just before this run links it
+            os.replace(cur, cur + ".aside"); open(cur, "w").write("the second start's log\n")
+            return real_link(a, b)
+        dml.os.link = moved_aside_first
+        seen.clear()
+        try:
+            dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        finally:
+            dml.os.link = real_link
+        check("run: a log moved aside by a second start is not published as this run's",
+              "second start" not in (seen.get("top_text") or "") and "second start" not in open(top).read()
+              and not [n for n in os.listdir(P.data) if n.endswith(".new")], repr(open(top).read()[:40]))
+        os.remove(cur + ".aside")
         # a game that does not start leaves the last report alone
         os.remove(top); open(top, "w").write("an older run\n")
         def cannot_start(args, **kw):
