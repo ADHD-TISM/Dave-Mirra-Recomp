@@ -88,7 +88,12 @@ changes brings them back while the menu is still open). Other settings in the fi
 one of the card backups (below): Left / Right pick card 1 or 2 and backup #1 to #3 (the line under the menu names the
 file and when it was saved), Cross asks, and Cross again restores it and closes the game, because the game keeps the
 card in memory and would save over it; the next start loads the restored card. The card it replaces becomes `.bak1`,
-so a restore can be undone the same way. Open log folder shows
+so a restore can be undone the same way. Controls opens a third page with each console button's first key and gamepad
+control (the line under the menu lists all its keys). Cross on a button, then a key, gives it that key alone (Delete: no
+key, Escape: keep); a key another button had leaves that button, and the display keys, fast-forward and the menu key
+are refused. Left / Right step its gamepad control; a button that had the new control gets the old one. L3 and R3 have
+only a gamepad control. Default controls puts back the built-in keys and controls, and Undo changes covers controls too.
+More than one key per button is set in the launcher or the file. Open log folder shows
 the game folder (logs, crash reports) in the file browser; in fullscreen it opens behind the game. What is
 changed in the menu is written to `dmrecomp.ini`. The menu works with the mouse too: moving onto an entry chooses it, left click
 selects it, and right click steps a setting back one value (anywhere else it goes back a page, or closes the menu). In the menu the mouse

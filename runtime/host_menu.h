@@ -68,18 +68,54 @@ static void menu_text(int x, int y, int sc, const char *s, u32 col) {   /* sc: p
 }
 
 /* ---- the entries ---- */
+/* Controls page: one row per console button (its pad bit, its name in the settings file), in the order a pad shows them.
+   L3 and R3 have no key setting (key_opts), only a gamepad control. */
+static const struct { int bit; const char *label, *name; } menu_ctl[16] = {
+    { 4, "Up", "up" }, { 6, "Down", "down" }, { 7, "Left", "left" }, { 5, "Right", "right" },
+    { 14, "Cross", "cross" }, { 13, "Circle", "circle" }, { 15, "Square", "square" }, { 12, "Triangle", "triangle" },
+    { 10, "L1", "l1" }, { 11, "R1", "r1" }, { 8, "L2", "l2" }, { 9, "R2", "r2" }, { 1, "L3", "l3" }, { 2, "R3", "r3" },
+    { 3, "Start", "start" }, { 0, "Select", "select" } };
 enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
-       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_COUNT };
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
+#define MI_IS_CTL(i) ((i) >= MI_CTL0 && (i) < MI_CTL0 + 16)
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
-                                                  "Card backup", "Open log folder", "Exit game", "More...", "Back" };
-/* Two pages: the settings, and the rest. Exit game stays the last entry of the first page (tools/golden.py reaches it
-   with one Up from Resume); Triangle on the second page goes back to the first. */
+                                                  "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
+                                                  "Default controls" };   /* the controls rows: menu_ctl */
+static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0].label : menu_names[i]; }
+/* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
+   it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_CARD, MI_LOGS, MI_BACK };
-static const struct { const char *title; const int *item; int n; } menu_pages[2] = {
-    { "GAME MENU", menu_page1, (int)(sizeof menu_page1 / sizeof *menu_page1) },
-    { "MORE", menu_page2, (int)(sizeof menu_page2 / sizeof *menu_page2) } };
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };
+static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
+                                  MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
+                                  MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
+static const struct { const char *title; const int *item; int n, up, from; } menu_pages[3] = {   /* up: the page Back goes to, from: the entry there */
+    { "GAME MENU", menu_page1, (int)(sizeof menu_page1 / sizeof *menu_page1), -1, 0 },
+    { "MORE", menu_page2, (int)(sizeof menu_page2 / sizeof *menu_page2), 0, MI_MORE },
+    { "CONTROLS", menu_page3, (int)(sizeof menu_page3 / sizeof *menu_page3), 1, MI_CONTROLS } };
+#define MENU_ROWS 11
+static int menu_top;   /* the first row shown of a page that scrolls (menu_draw keeps the chosen one in view) */
+
+/* the keys and the gamepad control of a console button, and their settings lines */
+static const char *menu_key_opt(int bit) {   /* "key_cross", or NULL for L3 / R3 */
+    for (int i = 0; key_opts[i].name; i++) if (key_opts[i].bit == bit) return key_opts[i].name;
+    return NULL;
+}
+static void menu_keys_text(int bit, char *t, size_t n) {   /* "z, k" or "none" */
+    t[0] = 0;
+    for (int j = 0; j < MAXKEYS && keymap[bit][j]; j++) {
+        size_t l = strlen(t); snprintf(t + l, n - l, "%s%s", j ? ", " : "", key_label(keymap[bit][j]));
+    }
+    if (!t[0]) snprintf(t, n, "none");
+}
+static void menu_store_keys(int bit) {
+    const char *o = menu_key_opt(bit); if (!o) return;
+    char t[64]; menu_keys_text(bit, t, sizeof t); config_store(o, t);
+}
+static void menu_store_pad(int bit) {
+    for (int i = 0; pad_opts[i].name; i++) if (pad_opts[i].bit == bit) config_store(pad_opts[i].name, xnames[padmap[bit]]);
+}
 /* Card backup: the backups there are (bios.c keeps 3 per card), chosen with Left / Right, restored with Cross twice */
 int host_card_backup(int slot, int k, long long *when); int host_card_restore(int slot, int k); const char *host_card_path(int slot);
 static struct { int slot, k; long long when; } menu_cards[6]; static int menu_ncards, menu_card_at, menu_card_armed;
@@ -115,10 +151,17 @@ static const char *menu_value(int item, int ini) {
         return t;
     }
     }
+    if (MI_IS_CTL(item)) {   /* the first key (a long name cut to 9 letters) and the gamepad control */
+        int bit = menu_ctl[item - MI_CTL0].bit;
+        static char t[40];
+        const char *k = !menu_key_opt(bit) ? "-" : keymap[bit][0] ? key_label(keymap[bit][0]) : "none";
+        snprintf(t, sizeof t, "%.9s%s  %s", k, keymap[bit][0] && keymap[bit][1] ? "+" : "", xnames[padmap[bit]]);
+        return t;
+    }
     return "";
 }
-static const char *const menu_ini[MI_COUNT] = { NULL, "scale", "filter", "aspect", "upscale", "widescreen", "fullscreen", "volume", "rumble",
-                                                NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static const char *const menu_ini[MI_COUNT] = { [MI_SCALE] = "scale", [MI_FILTER] = "filter", [MI_ASPECT] = "aspect", [MI_FSR] = "upscale",
+                                                [MI_WIDE] = "widescreen", [MI_FULL] = "fullscreen", [MI_VOLUME] = "volume", [MI_RUMBLE] = "rumble" };
 
 /* Undo changes and Reset to defaults: the menu's own settings, as a set. Undo goes back to what they were when the menu
    was opened (also after a Reset); Reset gives the values a new settings file has (config_write_default). Settings the
@@ -129,6 +172,19 @@ static void menu_get(MenuSet *s) {
     s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio;
 }
 static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0 };
+/* the controls as a set, for Undo changes (to when the menu opened) and Default controls (keymap_def, padmap_def) */
+typedef struct { int keys[16][MAXKEYS], pad[16]; } MenuCtl;
+static void menu_ctl_get(MenuCtl *c) { memcpy(c->keys, keymap, sizeof keymap); memcpy(c->pad, padmap, sizeof padmap); }
+static int menu_ctl_put(const int keys[16][MAXKEYS], const int pad[16]) {   /* -> how many buttons changed */
+    int n = 0;
+    for (int b = 0; b < 16; b++) {
+        int ch = 0;
+        if (memcmp(keymap[b], keys[b], sizeof keymap[b])) { memcpy(keymap[b], keys[b], sizeof keymap[b]); menu_store_keys(b); ch = 1; }
+        if (padmap[b] != pad[b]) { padmap[b] = pad[b]; menu_store_pad(b); ch = 1; }
+        n += ch;
+    }
+    return n;
+}
 static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MenuSet now; menu_get(&now);
     int n = 0;
@@ -196,11 +252,30 @@ static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ nu
     const char *title = menu_pages[page].title;
     menu_text((MENU_W - (int)strlen(title) * 16) / 2, py + 14, 2, title, 0xffffff);
     menu_fill(px + 16, py + 40, pw - 32, 2, 0x5a7fb8);
-    for (int r = 0; r < menu_pages[page].n; r++) {
-        int i = menu_pages[page].item[r], y = MENU_ROW_Y(r);
+    int n = menu_pages[page].n, at = 0;   /* a long page shows MENU_ROWS rows around the chosen one */
+    while (at < n && menu_pages[page].item[at] != sel) at++;
+    if (n <= MENU_ROWS) menu_top = 0;
+    else {
+        if (at < menu_top) menu_top = at;
+        if (at >= menu_top + MENU_ROWS) menu_top = at - MENU_ROWS + 1;
+        if (menu_top > n - MENU_ROWS) menu_top = n - MENU_ROWS;
+        if (menu_top > 0) menu_text(px + pw - 10, MENU_ROW_Y(0) - 2, 1, "^", 0x8fd0ff);   /* more above, at the box's edge */
+        if (menu_top + MENU_ROWS < n) menu_text(px + pw - 10, MENU_ROW_Y(MENU_ROWS - 1) + 10, 1, "v", 0x8fd0ff);   /* more below */
+    }
+    for (int r = menu_top; r < n && r < menu_top + MENU_ROWS; r++) {
+        int i = menu_pages[page].item[r], y = MENU_ROW_Y(r - menu_top);
         if (i == sel) menu_fill(px + MENU_BAR_X, y - MENU_BAR_UP, pw - 2 * MENU_BAR_X, MENU_BAR_H, 0x2a5db0);
         u32 col = i == sel ? 0xffffff : 0xc0c8d0;
-        menu_text(px + 24, y, 2, menu_names[i], col);
+        menu_text(px + 24, y, 2, menu_name(i), col);
+        if (MI_IS_CTL(i)) {   /* two columns, each right-aligned: the first key, and the gamepad control */
+            int bit = menu_ctl[i - MI_CTL0].bit; char k[16];
+            snprintf(k, sizeof k, "%.9s%s", !menu_key_opt(bit) ? "-" : keymap[bit][0] ? key_label(keymap[bit][0]) : "none",
+                     keymap[bit][0] && keymap[bit][1] ? "+" : "");
+            u32 vc = i == sel ? 0xffffff : 0x8fd0ff;
+            menu_text(px + pw - 24 - 7 * 16 - (int)strlen(k) * 16, y, 2, k, vc);
+            menu_text(px + pw - 24 - (int)strlen(xnames[padmap[bit]]) * 16, y, 2, xnames[padmap[bit]], vc);
+            continue;
+        }
         const char *v = menu_value(i, 0);
         if (*v) {
             char buf[40]; snprintf(buf, sizeof buf, i == sel ? "< %s >" : "%s", v);
@@ -220,6 +295,12 @@ static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ nu
         snprintf(t, sizeof t, "%.24s.bak%d, saved %s", p, menu_cards[menu_card_at].k, when);
         menu_text(px + 24, py + ph - 24, 1, t, 0x8fd0ff);
     }
+    else if (MI_IS_CTL(sel)) {   /* all its keys and its gamepad control (at most 56 characters) */
+        int bit = menu_ctl[sel - MI_CTL0].bit; char k[40], t[80];
+        if (menu_key_opt(bit)) { menu_keys_text(bit, k, sizeof k); snprintf(t, sizeof t, "Keys %.26s, pad %s. Cross: new key", k, xnames[padmap[bit]]); }
+        else snprintf(t, sizeof t, "No key setting; pad %s. Left / Right: change", xnames[padmap[bit]]);
+        menu_text(px + 24, py + ph - 24, 1, t, 0x8fd0ff);
+    }
     else menu_text(px + 24, py + ph - 24, 1, "Changes are saved. More settings are in the launcher.", 0x6f7a88);
 }
 /* where the menu picture is in the window: w x h, centred (every backend places it so) */
@@ -237,7 +318,9 @@ static int menu_row_at_pointer(int page) {
     int x = (int)((long long)(mx - (cw - w) / 2) * MENU_W / w), y = (int)((long long)(my - (ch - h) / 2) * MENU_H / h);
     const int top = MENU_ROW_Y(0) - MENU_BAR_UP;   /* the first highlight bar's top */
     if (x < MENU_PX + MENU_BAR_X || x >= MENU_PX + MENU_PW - MENU_BAR_X || y < top) return -1;
-    int i = (y - top) / MENU_ROW_STEP;
+    int i = (y - top) / MENU_ROW_STEP;   /* a row on screen; menu_top rows are scrolled away above it */
+    if (i >= MENU_ROWS) return -1;
+    i += menu_top;
     return i < menu_pages[page].n && (y - top) % MENU_ROW_STEP < MENU_BAR_H ? menu_pages[page].item[i] : -1;
 }
 static void menu_show(void) {
@@ -308,6 +391,73 @@ void host_set_menu_test(const char *t) {
     menu_test_keys = *t == ':' ? t + 1 : "";
 }
 
+/* Controls: wait for the key that a console button gets. -> the key, 0 to leave it as it is (Escape, the menu key, or
+   nothing in 10 s), -1 for no key (Delete). In a --menu-at test the next character of the presses is the key: a capital
+   letter or a digit, '-' for Delete, anything else leaves it. */
+static int menu_wait_key(int page, int sel, const char **test) {
+    if (test) {
+        char c = **test ? *(*test)++ : 0;
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : c == '-' ? -1 : 0;
+    }
+    static unsigned char was[HK_COUNT];   /* what was down already: the key that chose the row is not the answer */
+    for (int k = '0'; k < HK_COUNT; k++) was[k] = (unsigned char)key(k);
+    for (int n = 0; n < 600; n++) {
+        plat_pump();
+        for (int k = '0'; k < HK_COUNT; k++) {
+            if (k > '9' && k < 'A') continue;
+            if (k > 'Z' && k < 256) continue;
+            int d = key(k);
+            if (d && !was[k]) return k == HK_ESCAPE || k == key_menu ? 0 : k == HK_DELETE ? -1 : k;
+            was[k] = (unsigned char)d;
+        }
+        menu_draw(page, sel); menu_show(); plat_sleep_ms(16);
+    }
+    return 0;
+}
+/* give console button `bit` key k (or none, k = -1); a note says what happened */
+static void menu_set_key(int bit, int k, const char *label) {
+    if (!k) { snprintf(menu_note, sizeof menu_note, "%s: not changed.", label); return; }
+    if (k > 0) {   /* keys the game keeps for itself */
+        static const char *const hot[6] = { "fullscreen", "resolution", "filter", "aspect", "FSR", "widescreen" };
+        for (int i = 0; i < 6; i++) if (hotkeys[i] == k) {
+            snprintf(menu_note, sizeof menu_note, "%s is the %s key: not changed.", key_label(k), hot[i]); return;
+        }
+        if (k == key_turbo) { snprintf(menu_note, sizeof menu_note, "%s is the fast-forward key: not changed.", key_label(k)); return; }
+    }
+    const char *from = NULL;
+    if (k > 0)   /* one key, one button: it leaves the button that had it */
+        for (int b = 0; b < 16; b++) {
+            if (b == bit) continue;
+            int had = 0, o = 0;
+            for (int j = 0; j < MAXKEYS; j++) { if (keymap[b][j] == k) had = 1; else keymap[b][o++] = keymap[b][j]; }
+            while (o < MAXKEYS) keymap[b][o++] = 0;
+            if (had) {
+                menu_store_keys(b);
+                for (int c = 0; c < 16; c++) if (menu_ctl[c].bit == b) from = menu_ctl[c].label;
+            }
+        }
+    memset(keymap[bit], 0, sizeof keymap[bit]);
+    if (k > 0) keymap[bit][0] = k;
+    menu_store_keys(bit);
+    if (k < 0) snprintf(menu_note, sizeof menu_note, "%s: no key now.", label);
+    else if (from) snprintf(menu_note, sizeof menu_note, "%s: key %s (taken from %s).", label, key_label(k), from);
+    else snprintf(menu_note, sizeof menu_note, "%s: key %s.", label, key_label(k));
+}
+/* step console button `bit` to the next or previous gamepad control; a button that had that control gets this one's */
+static void menu_step_pad(int bit, int dir, const char *label) {
+    int nx = (int)(sizeof xnames / sizeof *xnames), old = padmap[bit], c = (old + dir + nx) % nx;
+    padmap[bit] = c; menu_store_pad(bit);
+    const char *swap = NULL;
+    if (c != X_NONE)
+        for (int b = 0; b < 16; b++)
+            if (b != bit && padmap[b] == c) {
+                padmap[b] = old; menu_store_pad(b);
+                for (int k = 0; k < 16; k++) if (menu_ctl[k].bit == b) swap = menu_ctl[k].label;
+            }
+    if (swap) snprintf(menu_note, sizeof menu_note, "%s: pad %s; %s gets %s.", label, xnames[c], swap, xnames[old]);
+    else menu_note[0] = 0;
+}
+
 static void menu_run(unsigned frame, const char *test) {
     if (!menu_bg) { menu_bg = malloc((size_t)MENU_W * MENU_H * 4); menu_px = malloc((size_t)MENU_W * MENU_H * 4); }
     if (!menu_bg || !menu_px) return;
@@ -317,7 +467,8 @@ static void menu_run(unsigned frame, const char *test) {
         menu_bg[y * MENU_W + x] = (fb[(y * fb_h / MENU_H) * fb_w + x * fb_w / MENU_W] >> 2) & 0x3f3f3fu;
     int sel = MI_RESUME, page = 0, quit = 0;
     MenuSet opened; menu_get(&opened);   /* what Undo changes goes back to */
-    menu_note[0] = 0;
+    static MenuCtl opened_ctl; menu_ctl_get(&opened_ctl);
+    menu_note[0] = 0; menu_top = 0;
     menu_cards_scan();
     mouse_clicks_own = 1;
     if (!test) plat_menu_cursor(1);
@@ -361,7 +512,7 @@ static void menu_run(unsigned frame, const char *test) {
             last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {
-                if (row >= 0 && menu_ini[row]) { sel = row; hit |= MB_LEFT; }
+                if (row >= 0 && (menu_ini[row] || MI_IS_CTL(row))) { sel = row; hit |= MB_LEFT; }
                 else hit |= MB_TRIANGLE;
             }
         }
@@ -373,12 +524,14 @@ static void menu_run(unsigned frame, const char *test) {
             if (hit & MB_DOWN) r = (r + 1) % n;
             sel = menu_pages[page].item[r % n];
         }
-        /* to the other page and back: Triangle (or Select) on the second page is Back, not close */
-        int turn = -1;
+        /* to another page and back: Triangle (or Select) on a later page is Back, not close */
+        int turn = -1, back = 0;
         if ((hit & (MB_CROSS | MB_START)) && sel == MI_MORE) turn = 1;
-        if (page == 1 && ((hit & (MB_TRIANGLE | MB_SELECT)) || ((hit & (MB_CROSS | MB_START)) && sel == MI_BACK))) turn = 0;
+        if ((hit & (MB_CROSS | MB_START)) && sel == MI_CONTROLS) turn = 2;
+        if (page > 0 && ((hit & (MB_TRIANGLE | MB_SELECT)) || ((hit & (MB_CROSS | MB_START)) && sel == MI_BACK))) { turn = menu_pages[page].up; back = 1; }
         if (turn >= 0) {
-            page = turn; sel = turn ? menu_pages[1].item[0] : MI_MORE;
+            sel = back ? menu_pages[page].from : menu_pages[turn].item[0];
+            page = turn; menu_top = 0;
             menu_note[0] = 0; menu_card_armed = 0;
             if (!test) last_row = menu_row_at_pointer(page);   /* the pointer resting where it was does not choose on the new page */
             if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
@@ -398,7 +551,28 @@ static void menu_run(unsigned frame, const char *test) {
             if (test) fprintf(stderr, "[menu] %s\n", menu_note);
             hit &= ~(MB_CROSS | MB_START);
         }
+        if (MI_IS_CTL(sel)) {   /* a console button: Left / Right its gamepad control, Cross a new key */
+            int bit = menu_ctl[sel - MI_CTL0].bit; const char *label = menu_ctl[sel - MI_CTL0].label;
+            if (dir) menu_step_pad(bit, dir, label);
+            if (hit & (MB_CROSS | MB_START)) {
+                if (!menu_key_opt(bit)) snprintf(menu_note, sizeof menu_note, "%s has no key setting, only a gamepad control.", label);
+                else {
+                    snprintf(menu_note, sizeof menu_note, "Press a key for %s. Delete: none. Escape: keep.", label);
+                    if (!test) { menu_draw(page, sel); menu_show(); }
+                    menu_set_key(bit, menu_wait_key(page, sel, test ? &test : NULL), label);
+                    if (!test) prev = menu_buttons();   /* the key just pressed is not a menu press */
+                }
+            }
+            if (test && (dir || (hit & (MB_CROSS | MB_START))) && menu_note[0]) fprintf(stderr, "[menu] %s\n", menu_note);
+            hit &= ~(MB_CROSS | MB_START); dir = 0;
+        }
         if (hit & (MB_CROSS | MB_START)) {
+            if (sel == MI_CTL_DEF) {
+                int n = menu_ctl_put((const int (*)[MAXKEYS])keymap_def, padmap_def);
+                if (n) snprintf(menu_note, sizeof menu_note, "%d button%s back to the default controls.", n, n == 1 ? "" : "s");
+                else snprintf(menu_note, sizeof menu_note, "The controls are the defaults already.");
+                if (test) fprintf(stderr, "[menu] %s\n", menu_note);
+            }
             if (sel == MI_RESUME) break;
             if (sel == MI_EXIT) { quit = 1; break; }
             if (sel == MI_LOGS) {   /* in fullscreen the folder opens behind the game; the menu stays open either way */
@@ -407,6 +581,7 @@ static void menu_run(unsigned frame, const char *test) {
             }
             if (sel == MI_REVERT || sel == MI_RESET) {
                 int n = menu_put(sel == MI_REVERT ? &opened : &menu_defaults);
+                if (sel == MI_REVERT) n += menu_ctl_put((const int (*)[MAXKEYS])opened_ctl.keys, opened_ctl.pad);   /* Undo covers the controls too */
                 /* at most 56 characters (menu_draw) */
                 const char *pl = n == 1 ? "" : "s";
                 if (!n) snprintf(menu_note, sizeof menu_note, sel == MI_REVERT ? "Nothing to undo." : "These settings are at their defaults.");
@@ -422,7 +597,7 @@ static void menu_run(unsigned frame, const char *test) {
             menu_change(sel, dir); config_store(menu_ini[sel], menu_value(sel, 1));   /* saved at once */
             if (!test) last_row = menu_row_at_pointer(page);   /* the change may have moved the picture (above) */
         }
-        if (hit & (MB_TRIANGLE | MB_SELECT)) break;
+        if (page == 0 && (hit & (MB_TRIANGLE | MB_SELECT))) break;
         if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
     }
     if (quit) host_quit();

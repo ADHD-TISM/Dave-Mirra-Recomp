@@ -15,7 +15,7 @@ Section numbers match the checklist. Status as of v1.2.6 (8d59790), taken from t
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 1 | Settings menu | Partial | Overlay menu (Escape, `back+start`), game pauses, live scale/filter/aspect/FSR/widescreen/fullscreen/rumble/volume, writes only changed lines, Undo changes (to when the menu opened), Reset to defaults (the menu's own settings), Open log folder, Exit game | Controls page (rebinding is launcher-only), performance page, HUD-free screenshots check |
+| 1 | Settings menu | Partial | Overlay menu (Escape, `back+start`), game pauses, live scale/filter/aspect/FSR/widescreen/fullscreen/rumble/volume, writes only changed lines, Undo changes (to when the menu opened), Reset to defaults (the menu's own settings), Open log folder, Exit game; two pages plus a Controls page (one key and the gamepad control per button, steal and swap, Default controls, Undo covers it) | Controls page not tried by hand (scripted tests only); several keys per button only in the launcher; mouse and pad_menu not in the menu; performance page, HUD-free screenshots check |
 | 2 | Graphics API | Partial | Vulkan and OpenGL presentation; `gpu_gl` GPU renderer (prototype, AMD only); GDI fallback; scale 1 pixel-identical | D3D12 (declined before as pointless for a CPU renderer); NVIDIA/Intel tests; GPU renderer out of prototype |
 | 3 | Display and window | Partial | Windowed, exclusive fullscreen (`fullscreen_size`), window size | Monitor picker by name, borderless mode, VRR, frame cap, HDR: not checked |
 | 4 | Resolution scaling | Partial | Internal 1x/2x/4x, `scale_auto`, FSR 1, `integer_scale`, nearest/smooth | 8x, PGXP vertex precision, separate 2D scaling (sprites and movies are enlarged as blocks) |
@@ -74,5 +74,6 @@ Next small gaps:
 9. ~~Frame-time regression check (16).~~ Done.
 10. ~~Undo changes and Reset to defaults in the menu (1).~~ Done.
 11. ~~Restore a card backup from the menu (9).~~ Done.
+12. ~~Controls page in the menu (1).~~ Done; needs a hand test.
 
 When able: multithreaded rendering (11), whenever work touches the renderer.

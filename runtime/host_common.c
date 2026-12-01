@@ -387,8 +387,10 @@ static void config_write_default(const char *path) {
     }
     fclose(f);
 }
+static int keymap_def[16][MAXKEYS], padmap_def[16];   /* the built-in controls, for the menu's Default controls */
 void host_load_config(const char *path) {
     snprintf(config_path, sizeof config_path, "%s", path);
+    memcpy(keymap_def, keymap, sizeof keymap); memcpy(padmap_def, padmap, sizeof padmap);   /* before the file changes them */
     pad_menu[0] = X_BACK; pad_menu[1] = X_START;   /* the default, before the file and the command line */
     FILE *f = fopen(path, "r");
     if (!f) { config_write_default(path); return; }
