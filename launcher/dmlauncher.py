@@ -1875,6 +1875,12 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
     if watched:
         env["DMRECOMP_WATCH_PID"] = str(os.getpid())
+    ident = None   # this run's log file (its id), taken before the start, to know it again under its names below
+    if out and wait and P.data:
+        try:
+            ident = os.fstat(out.fileno())
+        except OSError:
+            pass
     try:
         if out:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -1883,7 +1889,6 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
     finally:
         if out:
-            ident = os.fstat(out.fileno())   # this run's log file, to know it again under its names below
             out.close()                # the game has its own handle now
     started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
     if not wait:
@@ -1891,9 +1896,21 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         return None
     # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
     # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
-    # it can close itself. Made first, before anything that can take time (the log's link below).
+    # it can close itself. Made first, right after the start, before anything that can take time or fail.
     tie = WINDOWS and ONE_FOLDER and not watched
     job = end_with_us(proc) if tie else None
+    try:
+        code = _publish_and_wait(P, proc, log, started, tie, job, ident)
+    finally:
+        if job:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(job)
+    return code
+
+
+def _publish_and_wait(P, proc, log, started, tie, job, ident):
+    """play()'s part after the start: publish this run's log for RecompLauncher, wait for the game, copy the log where
+    no link could be made. ident: the log file's id (os.fstat), None when there is no log to publish."""
     # RecompLauncher sends the newest .log at the top of its data folder with a crash report. Once the game has
     # started (a game that did not start leaves the last report alone), the top file becomes a second name for this
     # run's log, so it is current even when Close Game ends this launcher before the copy at the end (that copy is for
@@ -1901,7 +1918,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     # step: where links cannot be made, the last report stays until the copy replaces it. A log that is no longer this
     # run's (a second start moved it aside meanwhile) is never published.
     linked = False
-    if out and P.data:
+    if ident is not None:
         top = os.path.join(P.data, RUN_LOG)
         tmp = top + ".%s.new" % os.urandom(8).hex()   # random: launchers on two PCs sharing --data can have the same pid
         made = False
@@ -1918,16 +1935,11 @@ def play(P, C, disc_path, log, extra=(), wait=False):
                 os.remove(tmp)
             except OSError:
                 pass
-    try:
-        _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
-        if tie and not job:
-            _try_log(log, "the game could not be tied to this launcher: Close Game in RecompLauncher will not end it")
-        code = wait_for_game(proc, log)
-    finally:
-        if job:
-            import ctypes
-            ctypes.windll.kernel32.CloseHandle(job)
-    if out and P.data and not linked:
+    _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
+    if tie and not job:
+        _try_log(log, "the game could not be tied to this launcher: Close Game in RecompLauncher will not end it")
+    code = wait_for_game(proc, log)
+    if ident is not None and not linked:
         # copied to a new file that then takes the name: writing into the old name could write through another run's link
         top = os.path.join(P.data, RUN_LOG)
         tmp = None
