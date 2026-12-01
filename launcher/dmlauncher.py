@@ -1875,8 +1875,8 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         try:
             bk = build_key(P)
             if C.get("build_key") == bk:   # built from the source there now: settled either way, never hashed again
-                C.set("build_watch", bk if _source_watches(P) else None)
-        except (OSError, Fail):
+                C.set("build_watch", bk if _source_watches(P, strict=True) else None)
+        except (OSError, Fail):   # not read this time: the flag stays, and the next Play tries again
             pass
     watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
     # never pass on a DMRECOMP_WATCH_PID this launcher was itself given: the game would watch a stranger
@@ -1981,12 +1981,16 @@ def _publish_and_wait(P, proc, log, started, tie, job, ident):
     return code
 
 
-def _source_watches(P):
-    """True when the project's Windows front end watches DMRECOMP_WATCH_PID (runtime/plat_win32.c, v1.2.7 on)."""
+def _source_watches(P, strict=False):
+    """True when the project's Windows front end watches DMRECOMP_WATCH_PID (runtime/plat_win32.c, v1.2.7 on).
+    A file that cannot be read counts as no; with strict, the error is raised instead (play's one-time settling of a
+    v1.2.7 flag must not mistake a passing read error for a front end that does not watch)."""
     try:
         with open(os.path.join(P.project, "runtime", "plat_win32.c"), "rb") as f:
             return b"DMRECOMP_WATCH_PID" in f.read()
     except OSError:
+        if strict:
+            raise
         return False
 
 

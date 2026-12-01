@@ -737,10 +737,20 @@ def watch_or_job():
         try:
             # the flag afterwards: settled to the key (watches) or None (does not) when built from the source there now;
             # left as it is when the source changed since (the next build settles it)
+            def probe(w):
+                def source_watches(p, strict=False):
+                    if w == "read error":
+                        if strict:
+                            raise OSError(5, "access denied for a moment")
+                        return False
+                    return w
+                return source_watches
             for name, key_now, watches, want, want_flag in (("the same source, which watches", "k", True, True, "k"),
                                                             ("the source changed since", "k2", True, False, True),
-                                                            ("a source that does not watch", "k", False, False, None)):
-                dml.build_key, dml._source_watches = (lambda p, k=key_now: k), (lambda p, w=watches: w)
+                                                            ("a source that does not watch", "k", False, False, None),
+                                                            ("a read error on the source: kept for the next Play",
+                                                             "k", "read error", False, True)):
+                dml.build_key, dml._source_watches = (lambda p, k=key_now: k), probe(watches)
                 C = Cfg(debug_console=False, debug_flags=[], build_watch=True, build_key="k")
                 seen.clear(); calls = []
                 dml.end_with_us = lambda proc: calls.append(proc) or 0x7FFFFFF3
