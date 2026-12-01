@@ -605,12 +605,15 @@ def watch_or_job():
         pid = 0
         def __init__(self, args, **kw):
             seen["env"] = kw.get("env")
-            if P.data:   # what the data folder's log is while the game runs (Close Game may end the launcher now)
-                top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
-                seen["top_is_ours"] = os.path.isfile(top) and os.path.samefile(top, cur)
-                seen["top_text"] = open(top).read() if os.path.isfile(top) else None
+
+    def running(proc, log):   # stands in for wait_for_game: what the data folder's log is while the game runs
+        if P.data:            # (Close Game may end the launcher at any moment now)
+            top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
+            seen["top_is_ours"] = os.path.isfile(top) and os.path.samefile(top, cur)
+            seen["top_text"] = open(top).read() if os.path.isfile(top) else None
+        return 0
     old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER, os.environ.get("DMRECOMP_WATCH_PID"))
-    dml.subprocess.Popen, dml.wait_for_game = FakeGame, lambda proc, log: 0
+    dml.subprocess.Popen, dml.wait_for_game = FakeGame, running
     os.environ["DMRECOMP_WATCH_PID"] = "999999"   # given to this launcher by someone: never passed on as it is
     try:
         # watch: build_watch, build_key; a stale flag (an older launcher rebuilt the game since) means no watch
@@ -642,6 +645,20 @@ def watch_or_job():
         dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
         check("run: the data folder's log is this run's while the game runs", seen.get("top_is_ours") is True
               and "an older run" not in (seen.get("top_text") or ""), repr(seen.get("top_text"))[:60])
+        # a game that does not start leaves the last report alone
+        os.remove(top); open(top, "w").write("an older run\n")
+        def cannot_start(args, **kw):
+            raise OSError(193, "not a valid program")
+        dml.subprocess.Popen = cannot_start
+        try:
+            dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+            started_anyway = True
+        except OSError:
+            started_anyway = False
+        finally:
+            dml.subprocess.Popen = FakeGame
+        check("run: a game that does not start leaves the last report", not started_anyway and open(top).read() == "an older run\n"
+              and not [n for n in os.listdir(P.data) if n.endswith(".new")], open(top).read()[:40])
         # a disk where a second name cannot be made: the last report stays during the run, then the copy replaces it
         os.remove(top); open(top, "w").write("an older run\n")
         real_link = dml.os.link

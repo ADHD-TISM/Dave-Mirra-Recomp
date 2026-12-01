@@ -1875,10 +1875,20 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
     if watched:
         env["DMRECOMP_WATCH_PID"] = str(os.getpid())
-    # RecompLauncher sends the newest .log at the top of its data folder with a crash report. The top file is a second
-    # name for this run's log from the start, so it is current even when Close Game ends this launcher before the copy
-    # at the end (that copy is for a disk where a second name cannot be made). The link is made under a temporary name
-    # and put in place in one step: where links cannot be made, the last report stays until the copy replaces it.
+    try:
+        if out:
+            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                    env=child_env(env))
+        else:
+            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
+    finally:
+        if out:
+            out.close()                # the game has its own handle now
+    # RecompLauncher sends the newest .log at the top of its data folder with a crash report. Once the game has
+    # started (a game that did not start leaves the last report alone), the top file becomes a second name for this
+    # run's log, so it is current even when Close Game ends this launcher before the copy at the end (that copy is for
+    # a disk where a second name cannot be made). The link is made under a temporary name and put in place in one
+    # step: where links cannot be made, the last report stays until the copy replaces it.
     linked = False
     if out and P.data:
         top = os.path.join(P.data, RUN_LOG)
@@ -1895,15 +1905,6 @@ def play(P, C, disc_path, log, extra=(), wait=False):
                     os.remove(tmp)
                 except OSError:
                     pass
-    try:
-        if out:
-            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                    env=child_env(env))
-        else:
-            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
-    finally:
-        if out:
-            out.close()                # the game has its own handle now
     started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
     if not wait:
         log(started)
