@@ -659,8 +659,10 @@ def watch_or_job():
         # the link is made but cannot take the name (a reader holds the old report): the old report stays, no temporary is left
         os.remove(top); open(top, "w").write("an older run\n")
         real_replace = dml.os.replace
+        refused = []
         def held(a, b):
             if os.path.normcase(os.path.abspath(b)) == os.path.normcase(os.path.abspath(top)):
+                refused.append(os.path.samefile(a, cur))   # the first refused one is the link to this run's log
                 raise PermissionError(13, "the report is open in another program")
             return real_replace(a, b)
         dml.os.replace = held
@@ -670,7 +672,8 @@ def watch_or_job():
         finally:
             dml.os.replace = real_replace
         check("run: the report cannot be replaced: it stays, no temporary left, said",
-              seen.get("top_text") == "an older run\n" and open(top).read() == "an older run\n"
+              refused[:1] == [True] and len(refused) == 2
+              and seen.get("top_text") == "an older run\n" and open(top).read() == "an older run\n"
               and not [n for n in os.listdir(P.data) if n.endswith(".new")] and any("could not copy" in s for s in said),
               "%r %r" % (os.listdir(P.data), said[-1:]))
         P.data = None

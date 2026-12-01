@@ -40,6 +40,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1882,15 +1883,18 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if out and P.data:
         top = os.path.join(P.data, RUN_LOG)
         tmp = top + ".%s.new" % os.urandom(8).hex()   # random: launchers on two PCs sharing --data can have the same pid
+        made = False
         try:
-            os.link(os.path.join(P.home, RUN_LOG), tmp)
+            os.link(os.path.join(P.home, RUN_LOG), tmp)   # fails if the name exists: then nothing of ours is there
+            made = True
             os.replace(tmp, top)
             linked = True
         except (OSError, AttributeError, NotImplementedError):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+            if made:   # only the name this run made is removed
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
     try:
         if out:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -1921,16 +1925,21 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if out and P.data and not linked:
         # copied to a new file that then takes the name: writing into the old name could write through another run's link
         top = os.path.join(P.data, RUN_LOG)
-        tmp = top + ".%s.new" % os.urandom(8).hex()   # random: launchers on two PCs sharing --data can have the same pid
+        tmp = None
         try:
-            shutil.copyfile(os.path.join(P.home, RUN_LOG), tmp)
+            # a file made new for this run alone (mkstemp: never an existing name or another run's link)
+            fd, tmp = tempfile.mkstemp(prefix=RUN_LOG + ".", suffix=".new", dir=P.data)
+            with os.fdopen(fd, "wb") as dst, open(os.path.join(P.home, RUN_LOG), "rb") as src:
+                shutil.copyfileobj(src, dst)
             os.replace(tmp, top)
+            tmp = None
         except OSError as e:
             _try_log(log, "could not copy %s to %s: %s" % (RUN_LOG, P.data, e))
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+            if tmp:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
     return code
 
 
