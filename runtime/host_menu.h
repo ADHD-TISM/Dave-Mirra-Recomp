@@ -6,6 +6,7 @@
    GPU renderer or without. A setting changed here takes effect at once and is written to dmrecomp.ini at once too (the
    window can be closed with the menu open): only its own line is replaced, the rest of the file is kept. */
 #include "font8x8.h"
+#include <time.h>
 
 #define MENU_W 640
 #define MENU_H 480
@@ -67,12 +68,34 @@ static void menu_text(int x, int y, int sc, const char *s, u32 col) {   /* sc: p
 }
 
 /* ---- the entries ---- */
-enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_EXIT, MI_COUNT };
+enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_COUNT };
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
-                                                  "Widescreen", "Fullscreen", "Volume", "Rumble", "Exit game" };
-static const struct { double ratio; const char *name; } menu_wide[] = { { 0, "off" }, { 16.0 / 10, "16:10" }, { 16.0 / 9, "16:9" }, { 21.0 / 9, "21:9" } };   /* narrow to wide */
+                                                  "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
+                                                  "Card backup", "Open log folder", "Exit game", "More...", "Back" };
+/* Two pages: the settings, and the rest. Exit game stays the last entry of the first page (tools/golden.py reaches it
+   with one Up from Resume); Triangle on the second page goes back to the first. */
+static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_CARD, MI_LOGS, MI_BACK };
+static const struct { const char *title; const int *item; int n; } menu_pages[2] = {
+    { "GAME MENU", menu_page1, (int)(sizeof menu_page1 / sizeof *menu_page1) },
+    { "MORE", menu_page2, (int)(sizeof menu_page2 / sizeof *menu_page2) } };
+/* Card backup: the backups there are (bios.c keeps 3 per card), chosen with Left / Right, restored with Cross twice */
+int host_card_backup(int slot, int k, long long *when); int host_card_restore(int slot, int k); const char *host_card_path(int slot);
+static struct { int slot, k; long long when; } menu_cards[6]; static int menu_ncards, menu_card_at, menu_card_armed;
+static void menu_cards_scan(void) {
+    menu_ncards = 0; menu_card_at = 0; menu_card_armed = 0;
+    for (int s = 0; s < 2; s++) for (int k = 1; k <= 3; k++) {
+        long long w;
+        if (host_card_backup(s, k, &w)) { menu_cards[menu_ncards].slot = s; menu_cards[menu_ncards].k = k; menu_cards[menu_ncards].when = w; menu_ncards++; }
+    }
+}
+int crash_open_folder(void);   /* crash.c: the game folder (logs, crash reports) in the file browser */
+static const struct { double ratio; const char *name; } menu_wide[] = { { 0, "off" }, { 16.0 / 10, "16:10" }, { 16.0 / 9, "16:9" }, { 21.0 / 9, "21:9" },
+                                                                        { 32.0 / 9, "32:9" } };   /* narrow to wide */
+#define NWIDE ((int)(sizeof menu_wide / sizeof *menu_wide))
 static int menu_wide_at(void) {   /* which of the shapes is set; -1 for one typed into the settings file */
-    for (int i = 0; i < 4; i++) if (fabs(ws_ratio - menu_wide[i].ratio) < 0.005) return i;
+    for (int i = 0; i < NWIDE; i++) if (fabs(ws_ratio - menu_wide[i].ratio) < 0.005) return i;
     return -1;
 }
 /* the entry's value as shown, and (ini) as the settings file spells it; "" for an entry without a value */
@@ -86,10 +109,49 @@ static const char *menu_value(int item, int ini) {
     case MI_FULL: return g_fullscreen ? (ini ? "1" : "on") : (ini ? "0" : "off");
     case MI_VOLUME: { static char t[8]; snprintf(t, sizeof t, ini ? "%d" : "%d%%", g_volume); return t; }
     case MI_RUMBLE: return g_rumble ? (ini ? "1" : "on") : (ini ? "0" : "off");
+    case MI_CARD: {
+        if (!menu_ncards) return "none";
+        static char t[32]; snprintf(t, sizeof t, "card %d #%d", menu_cards[menu_card_at].slot + 1, menu_cards[menu_card_at].k);
+        return t;
+    }
     }
     return "";
 }
-static const char *const menu_ini[MI_COUNT] = { NULL, "scale", "filter", "aspect", "upscale", "widescreen", "fullscreen", "volume", "rumble", NULL };
+static const char *const menu_ini[MI_COUNT] = { NULL, "scale", "filter", "aspect", "upscale", "widescreen", "fullscreen", "volume", "rumble",
+                                                NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+
+/* Undo changes and Reset to defaults: the menu's own settings, as a set. Undo goes back to what they were when the menu
+   was opened (also after a Reset); Reset gives the values a new settings file has (config_write_default). Settings the
+   menu does not show are not touched. Each one that changes is applied as its own entry would and saved at once. */
+typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; } MenuSet;
+static void menu_get(MenuSet *s) {
+    s->scale = g_gpu_scale; s->filter = g_filter; s->aspect = g_aspect; s->upscale = g_upscale; s->full = g_fullscreen;
+    s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio;
+}
+static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0 };
+static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
+    MenuSet now; menu_get(&now);
+    int n = 0;
+#define MENU_PUT(field, item, apply) if (now.field != s->field) { apply; config_store(menu_ini[item], menu_value(item, 1)); n++; }
+    MENU_PUT(scale, MI_SCALE, (g_gpu_scale = s->scale, gpu_set_scale()))
+    MENU_PUT(filter, MI_FILTER, g_filter = s->filter)
+    MENU_PUT(aspect, MI_ASPECT, g_aspect = s->aspect)
+    MENU_PUT(upscale, MI_FSR, g_upscale = s->upscale)
+    if (now.wide != s->wide) {   /* a shape typed into the file shows as "custom": it is written back as a:b */
+        ws_ratio = s->wide; n++;
+        char t[24]; snprintf(t, sizeof t, "%s", menu_value(MI_WIDE, 1));
+        if (!strcmp(t, "custom"))
+            for (int b = 1; b <= 1000; b++) { double a = ws_ratio * b; if (fabs(a - floor(a + 0.5)) < 1e-6) { snprintf(t, sizeof t, "%d:%d", (int)floor(a + 0.5), b); break; } }
+        if (strcmp(t, "custom")) config_store("widescreen", t);
+    }
+    MENU_PUT(full, MI_FULL, set_fullscreen(s->full))
+    MENU_PUT(volume, MI_VOLUME, g_volume = s->volume)
+    MENU_PUT(rumble, MI_RUMBLE, g_rumble = s->rumble)
+#undef MENU_PUT
+    if (n) show_settings();
+    return n;
+}
+static char menu_note[64];   /* a line under the entries after Undo or Reset, until the next change */
 static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the one before */
     switch (item) {
     case MI_SCALE: {
@@ -101,10 +163,10 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
     case MI_FSR: g_upscale = !g_upscale; break;
     case MI_WIDE: {
         int i = menu_wide_at();
-        if (i >= 0) i = (i + dir + 4) % 4;
+        if (i >= 0) i = (i + dir + NWIDE) % NWIDE;
         else {   /* a shape typed into the settings file: the nearest of ours on the side asked for, else off */
             i = 0;
-            for (int k = 1; k < 4; k++) {
+            for (int k = 1; k < NWIDE; k++) {
                 double d = (menu_wide[k].ratio - ws_ratio) * dir;
                 if (d > 0 && (!i || d < (menu_wide[i].ratio - ws_ratio) * dir)) i = k;
             }
@@ -124,18 +186,18 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
 /* the menu's box and its entry rows, shared by the drawing and the pointer: row i's text is at MENU_ROW_Y(i), and its
    highlight bar is MENU_BAR_H high from MENU_BAR_UP pixels above that, MENU_BAR_X in from each side of the box */
 enum { MENU_PX = 72, MENU_PY = 44, MENU_PW = MENU_W - 144, MENU_PH = MENU_H - 88,
-       MENU_ROW_STEP = 27, MENU_BAR_H = 26, MENU_BAR_X = 12, MENU_BAR_UP = 5 };
-#define MENU_ROW_Y(i) (MENU_PY + 56 + (i) * MENU_ROW_STEP)   /* 10 rows above the 3 lines of help */
-static void menu_draw(int sel) {
+       MENU_ROW_STEP = 25, MENU_BAR_H = 24, MENU_BAR_X = 12, MENU_BAR_UP = 4 };
+#define MENU_ROW_Y(i) (MENU_PY + 56 + (i) * MENU_ROW_STEP)   /* up to 11 rows above the 3 lines of help */
+static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ number) */
     memcpy(menu_px, menu_bg, (size_t)MENU_W * MENU_H * 4);
     const int px = MENU_PX, py = MENU_PY, pw = MENU_PW, ph = MENU_PH;
     menu_fill(px - 2, py - 2, pw + 4, ph + 4, 0x5a7fb8);
     menu_fill(px, py, pw, ph, 0x10161f);
-    const char *title = "GAME MENU";
+    const char *title = menu_pages[page].title;
     menu_text((MENU_W - (int)strlen(title) * 16) / 2, py + 14, 2, title, 0xffffff);
     menu_fill(px + 16, py + 40, pw - 32, 2, 0x5a7fb8);
-    for (int i = 0; i < MI_COUNT; i++) {
-        int y = MENU_ROW_Y(i);
+    for (int r = 0; r < menu_pages[page].n; r++) {
+        int i = menu_pages[page].item[r], y = MENU_ROW_Y(r);
         if (i == sel) menu_fill(px + MENU_BAR_X, y - MENU_BAR_UP, pw - 2 * MENU_BAR_X, MENU_BAR_H, 0x2a5db0);
         u32 col = i == sel ? 0xffffff : 0xc0c8d0;
         menu_text(px + 24, y, 2, menu_names[i], col);
@@ -148,7 +210,17 @@ static void menu_draw(int sel) {
     /* at most 56 characters fit in a line of this size */
     menu_text(px + 24, py + ph - 58, 1, "Up / Down or the mouse: choose    Left / Right: change", 0x9aa4b0);
     menu_text(px + 24, py + ph - 44, 1, "Cross or Enter: select   Triangle or the menu key: back", 0x9aa4b0);
-    menu_text(px + 24, py + ph - 24, 1, "Changes are saved. More settings are in the launcher.", 0x6f7a88);
+    if (menu_note[0]) menu_text(px + 24, py + ph - 24, 1, menu_note, 0x8fd0ff);
+    else if (sel == MI_CARD && menu_ncards) {   /* which file and when it was saved */
+        char t[64], when[24] = "?"; time_t w = (time_t)menu_cards[menu_card_at].when; struct tm *tm = w ? localtime(&w) : NULL;
+        if (tm) strftime(when, sizeof when, "%d %b %Y %H:%M", tm);
+        const char *p = host_card_path(menu_cards[menu_card_at].slot), *q;   /* the name only: a --data folder can be long */
+        if ((q = strrchr(p, '/'))) p = q + 1;
+        if ((q = strrchr(p, '\\'))) p = q + 1;
+        snprintf(t, sizeof t, "%.24s.bak%d, saved %s", p, menu_cards[menu_card_at].k, when);
+        menu_text(px + 24, py + ph - 24, 1, t, 0x8fd0ff);
+    }
+    else menu_text(px + 24, py + ph - 24, 1, "Changes are saved. More settings are in the launcher.", 0x6f7a88);
 }
 /* where the menu picture is in the window: w x h, centred (every backend places it so) */
 static int menu_place(int *cw, int *ch, int *w, int *h) {
@@ -158,15 +230,15 @@ static int menu_place(int *cw, int *ch, int *w, int *h) {
     if (!g_aspect) { *h = *cw * 3 / 4; if (*h > *ch) { *h = *ch; *w = *ch * 4 / 3; } }
     return *w > 0 && *h > 0;   /* a window a pixel or two wide has no room for a 4:3 picture */
 }
-/* the entry under the pointer, -1 for none; a row is its highlight bar in menu_draw */
-static int menu_row_at_pointer(void) {
+/* the entry (an MI_ number) under the pointer on that page, -1 for none; a row is its highlight bar in menu_draw */
+static int menu_row_at_pointer(int page) {
     int mx, my, cw, ch, w, h;
     if (!plat_mouse_pos(&mx, &my) || !menu_place(&cw, &ch, &w, &h)) return -1;
     int x = (int)((long long)(mx - (cw - w) / 2) * MENU_W / w), y = (int)((long long)(my - (ch - h) / 2) * MENU_H / h);
     const int top = MENU_ROW_Y(0) - MENU_BAR_UP;   /* the first highlight bar's top */
     if (x < MENU_PX + MENU_BAR_X || x >= MENU_PX + MENU_PW - MENU_BAR_X || y < top) return -1;
     int i = (y - top) / MENU_ROW_STEP;
-    return i < MI_COUNT && (y - top) % MENU_ROW_STEP < MENU_BAR_H ? i : -1;
+    return i < menu_pages[page].n && (y - top) % MENU_ROW_STEP < MENU_BAR_H ? menu_pages[page].item[i] : -1;
 }
 static void menu_show(void) {
     int cw, ch, w, h;
@@ -243,7 +315,10 @@ static void menu_run(unsigned frame, const char *test) {
     menu_capture = 1; present(); menu_capture = 0;   /* fb now holds the game's picture, also when the graphics card drew it */
     for (int y = 0; y < MENU_H; y++) for (int x = 0; x < MENU_W; x++)
         menu_bg[y * MENU_W + x] = (fb[(y * fb_h / MENU_H) * fb_w + x * fb_w / MENU_W] >> 2) & 0x3f3f3fu;
-    int sel = 0, quit = 0;
+    int sel = MI_RESUME, page = 0, quit = 0;
+    MenuSet opened; menu_get(&opened);   /* what Undo changes goes back to */
+    menu_note[0] = 0;
+    menu_cards_scan();
     mouse_clicks_own = 1;
     if (!test) plat_menu_cursor(1);
     u32 prev = test ? 0 : menu_buttons();   /* what is held now does not count as a press */
@@ -251,7 +326,7 @@ static void menu_run(unsigned frame, const char *test) {
        plat_pump forgets it (plat_key), so it counts in the first turn. Escape and Down at once: Down was lost. */
     u32 early = 0;
     if (!test && g_tap_hold) { early = menu_arrow_keys(); g_tap_hold = 0; early &= ~menu_arrow_keys(); g_tap_hold = 1; }
-    int prev_mouse = mouse_held, last_row = test ? -1 : menu_row_at_pointer();   /* a pointer resting on a row does not take the choice */
+    int prev_mouse = mouse_held, last_row = test ? -1 : menu_row_at_pointer(page);   /* a pointer resting on a row does not take the choice */
     int last_cw = 0, last_ch = 0, last_aspect = g_aspect;
     if (!test) plat_client_size(&last_cw, &last_ch);
     for (;;) {
@@ -261,7 +336,7 @@ static void menu_run(unsigned frame, const char *test) {
             hit = c == 'u' ? MB_UP : c == 'd' ? MB_DOWN : c == 'l' ? MB_LEFT : c == 'r' ? MB_RIGHT : c == 'x' ? MB_CROSS : c == 't' ? MB_TRIANGLE
                 : c == 'm' ? MB_MENU | MB_START | MB_SELECT : 0;   /* m: the menu controls, with the meanings they must not have here */
             if (!c) {
-                menu_draw(sel); menu_show();
+                menu_draw(page, sel); menu_show();
                 char name[64]; snprintf(name, sizeof name, "menu_%05u.png", frame);
                 u32 *keep = fb; int kw = fb_w, kh = fb_h, ks = g_shot_window;
                 fb = menu_px; fb_w = MENU_W; fb_h = MENU_H; g_shot_window = 0;
@@ -277,7 +352,7 @@ static void menu_run(unsigned frame, const char *test) {
                with a value steps back one value, and a right click anywhere else is Back */
             /* a click counts once: as a button that is down now and was not last turn, or as one that went down and
                came up again inside this turn (a fast click, a touchpad tap), which mouse_held never sees */
-            int row = menu_row_at_pointer(), clicks = (mouse_held & ~prev_mouse) | (test_nopad ? 0 : plat_mouse_pressed());   /* nopad: as mouse_input */
+            int row = menu_row_at_pointer(page), clicks = (mouse_held & ~prev_mouse) | (test_nopad ? 0 : plat_mouse_pressed());   /* nopad: as mouse_input */
             prev_mouse = mouse_held;
             /* The picture moving under a pointer that stays put is not a choice: a change of Fullscreen or Aspect
                resizes or re-centres it, and the window may take a few turns to get its new size. */
@@ -291,20 +366,64 @@ static void menu_run(unsigned frame, const char *test) {
             }
         }
         if (hit & MB_MENU) break;   /* before anything else: the press that closes the menu selects nothing */
-        if (hit & MB_UP) sel = (sel + MI_COUNT - 1) % MI_COUNT;
-        if (hit & MB_DOWN) sel = (sel + 1) % MI_COUNT;
+        if (hit & (MB_UP | MB_DOWN)) {   /* within the page, round at the ends */
+            int n = menu_pages[page].n, r = 0;
+            while (r < n && menu_pages[page].item[r] != sel) r++;
+            if (hit & MB_UP) r = (r + n - 1) % n;
+            if (hit & MB_DOWN) r = (r + 1) % n;
+            sel = menu_pages[page].item[r % n];
+        }
+        /* to the other page and back: Triangle (or Select) on the second page is Back, not close */
+        int turn = -1;
+        if ((hit & (MB_CROSS | MB_START)) && sel == MI_MORE) turn = 1;
+        if (page == 1 && ((hit & (MB_TRIANGLE | MB_SELECT)) || ((hit & (MB_CROSS | MB_START)) && sel == MI_BACK))) turn = 0;
+        if (turn >= 0) {
+            page = turn; sel = turn ? menu_pages[1].item[0] : MI_MORE;
+            menu_note[0] = 0; menu_card_armed = 0;
+            if (!test) last_row = menu_row_at_pointer(page);   /* the pointer resting where it was does not choose on the new page */
+            if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
+            continue;
+        }
         int dir = (hit & MB_RIGHT) ? 1 : (hit & MB_LEFT) ? -1 : 0;
+        if (menu_card_armed && (sel != MI_CARD || dir)) { menu_card_armed = 0; menu_note[0] = 0; }   /* the question is off */
+        if (sel == MI_CARD && dir && menu_ncards) { menu_card_at = (menu_card_at + dir + menu_ncards) % menu_ncards; menu_note[0] = 0; }
+        if (sel == MI_CARD && (hit & (MB_CROSS | MB_START))) {
+            int s = menu_cards[menu_card_at].slot, k = menu_cards[menu_card_at].k;
+            if (!menu_ncards) snprintf(menu_note, sizeof menu_note, "No backups yet: one is made when the game saves.");
+            else if (!menu_card_armed) {   /* at most 56 characters (menu_draw) */
+                menu_card_armed = 1;
+                snprintf(menu_note, sizeof menu_note, "Cross again: card %d gets backup #%d, the game closes.", s + 1, k);
+            } else if (host_card_restore(s, k)) { quit = 1; break; }   /* the next start loads it */
+            else { menu_card_armed = 0; snprintf(menu_note, sizeof menu_note, "Not restored: the log says why."); }
+            if (test) fprintf(stderr, "[menu] %s\n", menu_note);
+            hit &= ~(MB_CROSS | MB_START);
+        }
         if (hit & (MB_CROSS | MB_START)) {
             if (sel == MI_RESUME) break;
             if (sel == MI_EXIT) { quit = 1; break; }
+            if (sel == MI_LOGS) {   /* in fullscreen the folder opens behind the game; the menu stays open either way */
+                if (!test && !crash_open_folder()) fprintf(stderr, "[menu] could not open the game folder\n");
+                if (test) fprintf(stderr, "[menu] Open log folder (not opened in a test)\n");
+            }
+            if (sel == MI_REVERT || sel == MI_RESET) {
+                int n = menu_put(sel == MI_REVERT ? &opened : &menu_defaults);
+                /* at most 56 characters (menu_draw) */
+                const char *pl = n == 1 ? "" : "s";
+                if (!n) snprintf(menu_note, sizeof menu_note, sel == MI_REVERT ? "Nothing to undo." : "These settings are at their defaults.");
+                else if (sel == MI_REVERT) snprintf(menu_note, sizeof menu_note, "%d setting%s set back to when the menu opened.", n, pl);
+                else snprintf(menu_note, sizeof menu_note, "%d setting%s reset. Undo changes brings them back.", n, pl);
+                if (test) fprintf(stderr, "[menu] %s\n", menu_note);
+                if (!test) last_row = menu_row_at_pointer(page);   /* Fullscreen or Aspect may have moved the picture */
+            }
             dir = 1;
         }
         if (dir && menu_ini[sel]) {
+            menu_note[0] = 0;
             menu_change(sel, dir); config_store(menu_ini[sel], menu_value(sel, 1));   /* saved at once */
-            if (!test) last_row = menu_row_at_pointer();   /* the change may have moved the picture (above) */
+            if (!test) last_row = menu_row_at_pointer(page);   /* the change may have moved the picture (above) */
         }
         if (hit & (MB_TRIANGLE | MB_SELECT)) break;
-        if (!test) { menu_draw(sel); menu_show(); plat_sleep_ms(16); }
+        if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
     }
     if (quit) host_quit();
     /* the button that closed the menu must not reach the game: wait until nothing is held (2 seconds at most) */

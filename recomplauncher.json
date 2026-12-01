@@ -49,7 +49,7 @@
       {
         "id": "downloads",
         "label": "Download the build tools and the project's source",
-        "note": "From GitHub, kept in the game's folder: this project's source, and on Windows the llvm-mingw C compiler and a small Python (about 200 MB). On Linux the system's compiler and SDL2 are used; on a Steam Deck a small compiler (Zig) and SDL2's headers are downloaded.",
+        "note": "From GitHub, kept in the game's folder: this project's source, and on Windows the llvm-mingw C compiler, a small Python and SDL2 for PlayStation and other gamepads (about 200 MB). On Linux the system's compiler and SDL2 are used; on a Steam Deck a small compiler (Zig) and SDL2's headers are downloaded.",
         "required": true,
         "args": ["--accept-downloads"]
       }
@@ -74,7 +74,8 @@
         { "label": "Off (4:3)", "args": ["--set", "widescreen=off"] },
         { "label": "16:9", "args": ["--set", "widescreen=16:9"] },
         { "label": "16:10", "args": ["--set", "widescreen=16:10"] },
-        { "label": "21:9", "args": ["--set", "widescreen=21:9"] }
+        { "label": "21:9", "args": ["--set", "widescreen=21:9"] },
+        { "label": "32:9", "args": ["--set", "widescreen=32:9"] }
       ]
     },
     {
@@ -118,8 +119,9 @@
       "help": "The publisher, developer and intro movies when the game starts.",
       "choices": [
         { "label": "Game's option", "args": [] },
-        { "label": "Skip them", "args": ["--set", "skip_intro=1"] },
-        { "label": "Play them", "args": ["--set", "skip_intro=0"] }
+        { "label": "After the first start", "args": ["--set", "skip_intro=after_first"] },
+        { "label": "Skip them", "args": ["--set", "skip_intro=always"] },
+        { "label": "Play them", "args": ["--set", "skip_intro=never"] }
       ]
     },
     {
@@ -136,6 +138,12 @@
       "help": "The game's sound, from 0 to 100.",
       "slider": { "min": 0, "max": 100, "step": 10, "format": "%.0f" },
       "args": ["--set", "volume={value}"]
+    },
+    {
+      "id": "deadzone", "label": "Stick deadzone", "in": "args", "group": "Game",
+      "help": "How far a stick can move from the centre and still count as centred, in percent. Raise it if the bike drifts.",
+      "slider": { "min": 0, "max": 30, "step": 5, "format": "%.0f" },
+      "args": ["--set", "stick_deadzone={value}"]
     }
   ],
   "folders": {

@@ -1,5 +1,8 @@
 /* Geometry Transformation Engine (COP2). */
+#include <math.h>
 #include "psx.h"
+#include "near_clip.h"
+#include "game.h"   /* GAME_VERTEX_Y_*: how the game rewrites a corner's y before the GPU gets it (near clipping) */
 
 static s32 d[32];   /* data registers */
 static s32 c[32];   /* control registers */
@@ -132,7 +135,91 @@ int gte_sxy_seen(u32 v) {
     for (int i = 0; i < 8 && sxy_used[h]; i++, h = (h + 1) & (SXY_SLOTS - 1)) if (sxy_tab[h] == v) return 1;
     return 0;
 }
-void gte_sxy_clear(void) { if (sxy_n) { memset(sxy_used, 0, sizeof sxy_used); sxy_n = 0; } }
+/* Widescreen near clipping (near_clip.h): every corner projected since the last 3D list, by its screen word.
+   Linear probing as above; a word that two different corners gave is marked and then not used. */
+#define NEAR_SLOTS 32768
+static struct { u32 key; s32 x, y, z, ofx, ofy, h, kq; u8 used, bad, exact; } near_tab[NEAR_SLOTS];
+static int near_n;
+__attribute__((unused)) static void near_note(u32 key, s64 x, s64 y, s64 z, int exact) {   /* unused without GAME_NEAR_CLIP */
+    s32 cx = (s32)(x > 0x7fffffff ? 0x7fffffff : x < -0x7fffffff ? -0x7fffffff : x);
+    s32 cy = (s32)(y > 0x7fffffff ? 0x7fffffff : y < -0x7fffffff ? -0x7fffffff : y);
+    s32 cz = (s32)(z > 0x7fffffff ? 0x7fffffff : z < -0x7fffffff ? -0x7fffffff : z);
+    u32 h = (key * 2654435761u) >> 17;
+    for (int i = 0; i < 8; i++, h = (h + 1) & (NEAR_SLOTS - 1)) {
+        if (!near_tab[h].used) {
+            near_tab[h].used = 1; near_tab[h].bad = 0; near_tab[h].key = key; near_tab[h].exact = (u8)exact;
+            near_tab[h].x = cx; near_tab[h].y = cy; near_tab[h].z = cz;
+            near_tab[h].ofx = OFX; near_tab[h].ofy = OFY; near_tab[h].h = H; near_tab[h].kq = g_ws_kq;
+            near_n++; return;
+        }
+        if (near_tab[h].key == key) {
+            if (near_tab[h].x != cx || near_tab[h].y != cy || near_tab[h].z != cz) near_tab[h].bad = 1;
+            return;
+        }
+    }
+}
+static int near_get(u32 key, NearVtx *o) {
+    u32 h = (key * 2654435761u) >> 17;
+    for (int i = 0; i < 8 && near_tab[h].used; i++, h = (h + 1) & (NEAR_SLOTS - 1))
+        if (near_tab[h].key == key) {
+            if (near_tab[h].bad) return 0;
+            o->x = near_tab[h].x; o->y = near_tab[h].y; o->z = near_tab[h].z; o->ofx = near_tab[h].ofx; o->ofy = near_tab[h].ofy;
+            o->h = near_tab[h].h; o->kq = near_tab[h].kq; o->exact = near_tab[h].exact; o->ymode = 0;
+            o->sx = (s16)key; o->sy = (s16)(key >> 16);
+            return 1;
+        }
+    return 0;
+}
+#ifdef GAME_NEAR_CLIP
+int near_clip_on(void) { return g_ws_kq != 65536; }
+#else
+int near_clip_on(void) { return 0; }   /* this game has no "near_clip" in its profile */
+#endif
+/* a half of a screen word as it may be meant: as it is, and (when its top two bits differ, so they cannot be a sign)
+   with them taken off as flags, a 14-bit number. -> how many */
+static int near_halves(u32 half, s32 *c) {
+    s32 raw = (s16)half;
+    c[0] = raw;
+    if ((half & 0xc000) == 0 || (half & 0xc000) == 0xc000) return 1;
+    c[1] = raw & 0x3fff; c[2] = (raw & 0x3fff) - 0x4000;
+    return 3;
+}
+int gte_near_find(u32 word, NearVtx *out) {
+    if (!near_n) return 0;
+    s32 xs[3], ys[3]; int nx = near_halves(word & 0xffffu, xs), ny = near_halves(word >> 16, ys), found = 0; NearVtx t;
+    /* exactly one corner may answer, by any reading: a word that two corners could have given is not used */
+    for (int a = 0; a < nx; a++) {
+        u32 lo = (u32)xs[a] & 0xffffu;
+        for (int b = 0; b < ny; b++) {
+            if (near_get(lo | ((u32)ys[b] << 16), &t)) { if (found) return 0; *out = t; found = 1; }
+#ifdef GAME_VERTEX_Y_ADD
+            for (int k = 0; k < (1 << GAME_VERTEX_Y_SHIFT); k++) {   /* the game wrote y as (y + ADD) >> SHIFT */
+                s32 y = ys[b] * (1 << GAME_VERTEX_Y_SHIFT) - GAME_VERTEX_Y_ADD + k;
+                if (y < -0x8000 || y > 0x7fff) continue;
+                if (near_get(lo | ((u32)y << 16), &t)) { if (found) return 0; *out = t; out->ymode = 1; found = 1; }
+            }
+#endif
+        }
+    }
+    return found;
+}
+void near_project(const NearVtx *v, s32 x, s32 y, s32 z, s64 *sx16, s32 *sy) {
+    double k = (double)v->h / (double)(z > 0 ? z : 1);
+    double fx = (double)x * k * ((double)v->kq / 65536.0) + (double)v->ofx / 65536.0;
+    double fy = (double)y * k + (double)v->ofy / 65536.0;
+    const double lim = 1 << 20;   /* gpu.c cuts what is left to a band around the screen anyway */
+    if (fx > lim) fx = lim; if (fx < -lim) fx = -lim; if (fy > lim) fy = lim; if (fy < -lim) fy = -lim;
+    *sx16 = (s64)floor(fx * 65536.0);
+    s32 yi = (s32)floor(fy);
+#ifdef GAME_VERTEX_Y_ADD
+    if (v->ymode) yi = (yi + GAME_VERTEX_Y_ADD) >> GAME_VERTEX_Y_SHIFT;
+#endif
+    *sy = yi;
+}
+void gte_sxy_clear(void) {
+    if (sxy_n) { memset(sxy_used, 0, sizeof sxy_used); sxy_n = 0; }
+    if (near_n) { for (int i = 0; i < NEAR_SLOTS; i++) near_tab[i].used = 0; near_n = 0; }
+}
 unsigned g_gte_rtp;   /* projections done; the host uses it to tell 3D frames from menus */
 static void rtp(int v, int sh, int lm, int last) {
     g_gte_rtp++;
@@ -156,9 +243,25 @@ static void rtp(int v, int sh, int lm, int last) {
     sy = F((s64)n * IR2 + OFY);
     s32 Y = LmG(2, sy >> 16);
     MAC0 = (s32)sy;
+#ifdef GAME_NEAR_CLIP
+    int exact = 1;
+    if (g_ws_kq != 65536) {   /* near_clip.h: a corner the console gets wrong keeps a 16-bit word, so few corners share one */
+        s64 rx = sx >> 16, ry = sy >> 16;
+        exact = H < (u32)SZ(3) * 2 && rx == X && ry == Y;
+        if (!exact) {
+            X = (s32)(rx < -0x8000 ? -0x8000 : rx > 0x7fff ? 0x7fff : rx);
+            Y = (s32)(ry < -0x8000 ? -0x8000 : ry > 0x7fff ? 0x7fff : ry);
+        }
+    }
+#endif
     SXY(0) = SXY(1); SXY(1) = SXY(2);
     SXY(2) = (s32)(((u32)X & 0xffff) | ((u32)Y << 16));
-    if (g_ws_kq != 65536) sxy_note((u32)SXY(2));
+    if (g_ws_kq != 65536) {
+        sxy_note((u32)SXY(2));
+#ifdef GAME_NEAR_CLIP
+        near_note((u32)SXY(2), m1 >> 12, m2 >> 12, m3 >> 12, exact);
+#endif
+    }
     if (last) {
         s64 dq = F((s64)n * DQA + DQB);
         MAC0 = (s32)dq;
@@ -235,6 +338,15 @@ void gte_cmd(u32 op) {
     case 0x06: {
         s64 x0 = (s16)SXY(0), y0 = SXY(0) >> 16, x1 = (s16)SXY(1), y1 = SXY(1) >> 16, x2 = (s16)SXY(2), y2 = SXY(2) >> 16;
         MAC0 = (s32)F(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1);
+        if (g_ws_kq != 65536) {   /* near_clip.h: a corner with a wrong screen position: face it by the corners' places */
+            NearVtx p[3]; int all = 1, wrong = 0;
+            for (int i = 0; i < 3 && all; i++) { all = gte_near_find((u32)SXY(i), &p[i]); if (all && !p[i].exact) wrong = 1; }
+            if (all && wrong) {   /* seen from the camera: the sign of p0 . (p1 x p2) is the sign the screen test gives */
+                double a = p[0].x, b = p[0].y, cc = p[0].z, dd = p[1].x, e = p[1].y, f = p[1].z, gg = p[2].x, hh = p[2].y, ii = p[2].z;
+                double det = a * (e * ii - f * hh) - b * (dd * ii - f * gg) + cc * (dd * hh - e * gg);
+                MAC0 = det > 0 ? 1 : det < 0 ? -1 : 0;
+            }
+        }
         break;
     }
     case 0x0c: {

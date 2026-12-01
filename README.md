@@ -23,7 +23,7 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
 1. You need your own disc image of the USA release: Dave Mirra Freestyle BMX (SLUS-01026, the original release; the
    Greatest Hits release has not been tried) or Maximum Remix (SLUS-01347), as a .cue with its .bin tracks, or a .chd.
 2. In RecompLauncher: find the game, pick your disc image on its page, and press Play. The first time, it builds the
-   game from your disc (a few minutes; on Windows it downloads a C compiler and a small Python, about 200 MB).
+   game from your disc (a few minutes; on Windows it downloads a C compiler, a small Python and SDL2 for gamepads, about 200 MB).
 3. Without RecompLauncher: download the launcher from the
    [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases), start it and pick your disc image. The
    first time, press Download on the Update tab, then Build; after that, Play.
@@ -80,16 +80,32 @@ Q/W = L1/R1, 1/3 = L2/R2, Enter = Start, Backspace = Select, Tab = fast-forward.
 An XInput gamepad also works. The mouse works too: the wheel steps up and down (hold left Shift to step left and right), left click is Cross (accept), right click is Triangle (back) and middle click is Start.
 Every key and mouse button can be changed (see Settings; the launcher has a "Press a key..." button for each).
 
-Escape opens a menu while playing (on a gamepad: hold Back and Start; `pad_menu` changes that). The game stands still while it is open. It changes the
-internal resolution, picture filter, aspect ratio, FSR, widescreen, fullscreen, volume and rumble, and it has Exit game. What is
-changed there is written to `dmrecomp.ini`. The menu works with the mouse too: moving onto an entry chooses it, left click
-selects it, and right click steps a setting back one value (anywhere else it closes the menu). In the menu the mouse
+Escape opens a menu while playing (on a gamepad: hold Back and Start; `pad_menu` changes that). The game stands still while it is open. Its first
+page changes the internal resolution, picture filter, aspect ratio, FSR, widescreen, fullscreen, volume and rumble, and
+has More... and Exit game. More... opens a second page (Triangle or Back returns to the first): Undo changes sets those
+settings back to what they were when the menu was opened; Reset to defaults gives them the values of a new settings file (Undo
+changes brings them back while the menu is still open). Other settings in the file are not touched. Card backup restores
+one of the card backups (below): Left / Right pick card 1 or 2 and backup #1 to #3 (the line under the menu names the
+file and when it was saved), Cross asks, and Cross again restores it and closes the game, because the game keeps the
+card in memory and would save over it; the next start loads the restored card. The card it replaces becomes `.bak1`,
+so a restore can be undone the same way. Open log folder shows
+the game folder (logs, crash reports) in the file browser; in fullscreen it opens behind the game. What is
+changed in the menu is written to `dmrecomp.ini`. The menu works with the mouse too: moving onto an entry chooses it, left click
+selects it, and right click steps a setting back one value (anywhere else it goes back a page, or closes the menu). In the menu the mouse
 buttons do only this; they go back to their game buttons once it is closed.
 
 ## Settings
 
 The first run writes `dmrecomp.ini` in the working directory. Its defaults give
 the original console picture; delete the file to get them back.
+
+The file's `config_version` line says which layout it has (2 now; a file without the line, from v1.2.6 or before, is 1).
+The game updates an older file at start: it first copies it to `dmrecomp.ini.v1.bak` (kept if it is already there), then
+changes what the new layout needs and writes the new number. A file from a newer build is read as it is and never
+rewritten by the update. A number setting in the file that is out of range (`scale`, `volume`, `fsr_sharpness`,
+`window_size`, `fullscreen_size`, `stick_deadzone`) is used as the nearest value the game takes, stderr says so, and
+that value is written into the file, so the warning comes once (not for a file from a newer build, whose range may be
+wider). `--set` takes only valid values.
 
 | Setting | Values | Key while playing |
 | --- | --- | --- |
@@ -103,14 +119,15 @@ the original console picture; delete the file to get them back.
 | `fullscreen` | `0`, `1` | F11 or Alt+Enter |
 | `window_size` | `auto` (960x720) or `WxH` | |
 | `fullscreen_size` | `native` or `WxH`: switches the display to that mode | |
-| `widescreen` | `off`, `16:9`, `16:10`, `21:9` (experimental) | F10 |
+| `widescreen` | `off`, `16:9`, `16:10`, `21:9`, `32:9` (experimental), or another shape up to 6:1 typed in | F10 cycles off, 16:9, 21:9, 32:9 |
 | `upscale` | `off`, `fsr` AMD FidelityFX Super Resolution 1 | F9 |
 | `fsr_sharpness` | `0`-`100`, how much sharpening FSR adds | |
 | `cpu_assist` | `1` hold 30 fps, `0` console timing | |
-| `skip_intro` | `1` (default) skips the three movies shown when the game starts (about 2 minutes 20 seconds) by pressing Start for you while they play; `0` shows them. It switches itself off 5 seconds after the last of them, so a movie watched later from the menus should play (by design; none was watched to check), and a run with `--auto-start` or a button script is left alone. Checked with both games on Windows by timed runs, not by hand and not on the Linux build | |
+| `skip_intro` | `after_first` (default) plays the three movies shown when the game starts (about 2 minutes 20 seconds) at the first start only, then sets `intro_seen = 1` (set it to `0` to see them again); `always` skips them every time by pressing Start for you while they play; `never` shows them. Files from before `config_version` 3 said `1` (now `after_first` with `intro_seen = 1`, so nothing changes for them) or `0` (now `never`). It switches itself off 5 seconds after the last of them, so a movie watched later from the menus should play (by design; none was watched to check), and a run with `--auto-start` or a button script is left alone. Checked with both games on Windows by timed runs, not by hand and not on the Linux build | |
 | `reverb` | `1` console echo effect, `0` dry | |
 | `dualshock` | `1` DualShock (sticks, rumble), `0` plain digital pad | |
 | `rumble` | `1`, `0` | |
+| `stick_deadzone` | `0` to `50` (percent, default `10`): stick travel from the centre that reads as centred | |
 | `tap_hold` | `1` (default) a key tap shorter than a frame still counts, and each key press reaches the game for 4 frames at least, with 4 frames let go before the next (the game reads its pad only every second or third frame); `0` the keys go to the game exactly as they are held, as before | |
 | `volume` | `0` to `100` (percent) | in the menu while playing, in steps of 10 |
 | `player2` | `1` a second gamepad is player 2, `0` off | |
@@ -129,7 +146,7 @@ file.
 `widescreen` (experimental) squeezes the game's 3D projection horizontally and stretches the picture to the wider shape, so 3D keeps its
 proportions and the sides show more of the scene. It applies only while 3D is being drawn; menus stay 4:3. The HUD and the texts drawn over a
 3D scene (the timer, the score, the pause and finish menus) keep their shape too: they are squeezed by the same amount, towards the middle of
-the picture, so at 16:9 they sit inside its middle three quarters. A flat item that spans the whole width (a fade) is stretched, so that it
+the picture, so at 16:9 they sit inside its middle three quarters (at 32:9, its middle three eighths). A flat item that spans the whole width (a fade) is stretched, so that it
 covers the picture. What counts as flat is decided by where the game puts it in its drawing order (`hud_slot` in `games/<id>.json`, found
 by measuring one level of each game), and a polygon there whose corners all came from the 3D projection is left alone. The game leaves out objects that are outside its own view before it draws; that view is widened to match, so objects at
 the sides no longer appear and vanish. Anything the game leaves out by another rule (distance, for one) is unchanged.
@@ -137,6 +154,14 @@ The sky backdrop is made of rows of flat tiles that the game moves with the came
 to draw as many more tiles at each side as the wider view needs (`sky_slot` and `patches` in `games/<id>.json`: four instructions of that
 routine are replaced when the code is translated, each checked against what the disc holds). With widescreen off the routine draws exactly
 what it always did.
+
+The console cannot cut a polygon where it passes the camera: a corner very close to the camera, or behind it, is projected as if it were at
+half the projection distance and pinned to the edge of its range, so a wall or fence beside the camera comes out misshapen or with a gap.
+At 4:3 that happens outside the picture; a wider view brings it in. With widescreen on (Freestyle BMX: `near_clip` in `games/dmbmx.json`),
+the GTE keeps where each projected corner is in front of the camera, the GPU step cuts a polygon with such a corner at a plane just in front
+of the camera and projects its corners again exactly, and the facing test of such a triangle uses the corners' places instead of their
+wrong screen positions (`runtime/near_clip.h`). The game's own rule that hides polygons wholly up against the camera (a bush or crate the
+camera passes through) is kept. Maximum Remix does not have it yet: its profile has no `near_clip`, so its widescreen picture is as before.
 
 `upscale = fsr` runs the picture through FSR 1 (edge-directed upscaling plus sharpening, as two OpenGL shaders) when the window is 
 larger than the game's internal picture; if the graphics driver lacks the needed OpenGL features it falls back to the plain picture. 
@@ -154,10 +179,34 @@ keyboard), the second is player 2. The game sees DualShock pads, detects them
 and drives the motors itself. It never switches the pads to analog mode, so the
 left stick acts as the d-pad.
 
+PlayStation, Switch and other gamepads that XInput does not see work on Windows
+when `SDL2.dll` (SDL 2.0.12 or later, 64-bit) is in the game's own folder; a copy
+anywhere else is not used. The launcher puts it there after each build: SDL's own
+2.30.9 build from github.com/libsdl-org/SDL (checksum pinned, about 0.6 MB),
+with `README-SDL.txt`, which SDL asks to go with it (zlib licence). If that
+download fails, the build still finishes, and the log says so. The log then says `[pad] SDL2 loaded`, and `[pad] found
+...` for each such pad. An XInput pad keeps its player number; SDL pads take the
+players that are left, in the order they were plugged in. Xbox pads are always
+read through XInput, so none is counted twice. Without the DLL, only XInput pads
+are used, as before.
+
+`stick_deadzone` (percent, 0 to 50, default 10) is how far a stick can move from
+the centre and still read as centred. Raise it if the bike drifts with the
+stick let go. Past the deadzone the stick still reaches full travel, corners
+included.
+
 Memory card slots 1 and 2 are `memcard1.mcd` and `memcard2.mcd` (standard
 128 KB card images) in the working directory. A file there that is not a card
 image is never overwritten: it is renamed to `memcard1.mcd.bad` (or `.bad1`,
 `.bad2`, ...) and a blank card is started.
+
+Each card write goes to `memcard1.mcd.tmp` first, is flushed to the disk, and
+then replaces the card in one step, so a crash or power cut leaves the old card
+or the new one, never a mix. Before the first write of each run, the card as it
+was is kept as `memcard1.mcd.bak1`; older backups move to `.bak2` and `.bak3`,
+and the oldest is dropped. A run that leaves the card as `.bak1` already has it
+makes no new backup. To undo a bad save, close the game and copy `.bak1` (or
+`.bak2`, `.bak3`) over `memcard1.mcd`.
 
 Not available: save states (recompiled code runs on the host call stack, which
 cannot be snapshotted).
@@ -257,6 +306,15 @@ line, the game prints them there. The log was checked on Windows with the game, 
 on Linux with a stand-in for the game (the files' handling only). Send the log along
 with a bug report.
 
+When the game crashes, it makes a folder `crash-YYYYMMDD-HHMMSS` in the game folder with `crash.txt` (the error, where
+it happened, with the `addr2line` command that names the function, and where the game itself stood), `dmrecomp.dmp`
+(a minidump for a debugger, Windows only, about 15 to 30 MB), and copies of `dmrecomp.ini` and `last-run.log`. On
+Windows a box then says where the folder is and offers to open it; the game ends with exit code 1. Send that folder
+with a bug report. With `DMRECOMP_GFX_TEST` set there is no box. On Linux the folder is written (with a host
+backtrace instead of a dump) and the system's own crash handling follows; that path is not tested yet.
+`--crash-at FRAME[:null|stack|abort]` crashes on purpose at that frame, to test this. At each start the game keeps the
+newest 5 report folders and deletes older ones; a folder with any file of your own in it is left alone.
+
 Test options: `--shot-window` (screenshots show the window contents instead of
 the internal picture), `--stats`, `--log-bios`, `--log-sio`, `--turbo`, `--auto-start N`
 (press Start every N frames until the script begins), `--shot-every N` (PNG every
@@ -281,6 +339,7 @@ the game showed in the last second).
 - `tools/regen.py` (`regen.sh`) — regenerates `gen/` for the main EXE, both overlays and the movie player, from a game profile.
 - `tools/iterate.sh` — runs the game (in `testrun/`, apart from your saves and settings) and adds any missing function entry to `extra_<module>.txt`.
 - `tools/sweep.py` — coverage sweep: scripted runs through every mode, level and menu, each under `iterate.sh`. Works for either game (the one `gen/` was built for). `--card FILE --unlocked` plays each level unlocked on a save, `--probe MODE` writes a contact sheet of the level list; see its header.
+- `tools/golden.py` — picture regression check. `record` runs 4 fixed scenarios (boot, menus, a ride, the ride at 16:9) and keeps chosen frames under `testrun/golden/`; `check` runs them again and exits 1 when a frame differs, with the new frame and a red difference picture in `testrun/golden-diff/`. Runs start in an empty folder with default settings, so they repeat exactly. `--renderer gl|vulkan --window` compares what each renderer puts in the window; goldens are kept per renderer. Each run also measures the game thread's work per frame (processor cycles on Windows, CPU time elsewhere; median and 99th percentile over 60-frame blocks, from `--stats`); `check` reports SLOWER and exits 1 when either grew by more than `--time-tolerance` percent (default 25; `--no-timing` skips it), after running the scenario up to 2 more times and keeping the fastest. Between runs of one build the numbers vary by up to about 30%, so this catches large slowdowns only. They depend on the machine: record and check on the same one. The frames are not committed (`*.png` is ignored): record them from a known-good build first. Needs only Python 3.
 - `tools/package.sh` — disc image to ready-to-run folder.
 - `games/` — one profile and one set of `extra_*.txt` entry-point lists (function pointers, setjmp targets the static analysis can't find) per game.
 - `runtime/` — CPU glue and scheduler, HLE BIOS, GPU (software), GTE, CD-ROM, MDEC, SPU, and the host: `host_common.c` (settings, input mapping, presentation, pacing) on top of one platform file, `plat_win32.c` or `plat_sdl.c` (`host.h` is the interface between them).

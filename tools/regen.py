@@ -116,6 +116,10 @@ def main(argv):
             f.write('#define GAME_HUD_SLOT %d\n' % int(g['hud_slot']))
         if g.get('sky_slot'):    # the drawing-list slot of the sky backdrop: widescreen squeezes it like the 3D picture
             f.write('#define GAME_SKY_SLOT %d\n' % int(g['sky_slot']))
+        if g.get('near_clip'):   # widescreen cuts polygons at the camera's near plane (near_clip.h); only for a game checked with it
+            f.write('#define GAME_NEAR_CLIP 1\n')
+        if g.get('vertex_y'):    # [add, shift]: the game writes a corner's y as (y + add) >> shift before the GPU gets it (near clipping)
+            f.write('#define GAME_VERTEX_Y_ADD %d\n#define GAME_VERTEX_Y_SHIFT %d\n' % (int(g['vertex_y'][0]), int(g['vertex_y'][1])))
     print('translated %s (%s)' % (g['name'], g['serial']))
     return 0
 

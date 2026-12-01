@@ -16,6 +16,8 @@ ram_*.bin
 run.log
 *.mcd
 *.mcd.tmp
+*.mcd.bak*
+*.mcd.bad*
 dmrecomp.ini
 testrun/
 dist/

@@ -67,6 +67,12 @@ ZIG_TARGET = "x86_64-linux-gnu.2.31"      # runs on any glibc from 2.31 on
 SDL_SRC_NAME = "SDL2-2.30.9"
 SDL_SRC_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/%s.tar.gz" % SDL_SRC_NAME
 SDL_SRC_SHA256 = "24b574f71c87a763f50704bbb630cbe38298d544a1f890f099a4696b1d6beba4"
+# Windows: SDL2's own 64-bit build, put beside the game so it can read PlayStation, Switch and other gamepads that
+# XInput does not see (the game loads it only from its own folder; without it, XInput pads only). Same SDL release.
+SDL_WIN_NAME = "SDL2-2.30.9-win32-x64"
+SDL_WIN_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/%s.zip" % SDL_WIN_NAME
+SDL_WIN_SHA256 = "42405cc9ca65d520f23bc62d99edcf836738426917cd1aa7a3c5f17bcaa95cbd"
+SDL_WIN_FILES = ("SDL2.dll", "README-SDL.txt")   # SDL asks for README-SDL.txt (it names the zlib licence) to go with the DLL
 # Python for the code translator, used only when the launcher itself is a packaged exe.
 PY_URL = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
@@ -170,6 +176,7 @@ class Paths:
         self.pydir = os.path.join(self.tools, "python")
         self.zigdir = os.path.join(self.tools, "zig")
         self.sdl_inc = os.path.join(self.tools, "sdl2-include")
+        self.sdl_win = os.path.join(self.tools, "sdl2-win")   # Windows: SDL2.dll and its README, copied beside the game
         self.discdir = os.path.join(self.root, "Dave Mirra BMX")   # where people put their disc image
         self.cfg = os.path.join(self.root, "launcher.json")
         CHD_CACHE[0] = os.path.join(self.work, "chd")   # where a .chd disc image is written out for the game
@@ -509,6 +516,45 @@ def toolchain_ok(P):
     return ok
 
 
+def install_sdl_win(P, log):
+    """Windows: fetch SDL2's own build once (into tools/sdl2-win). A failure is not fatal: the game then reads XInput
+    gamepads only, as before, and the next build tries again."""
+    if all(os.path.isfile(os.path.join(P.sdl_win, f)) for f in SDL_WIN_FILES):
+        return True
+    z = os.path.join(P.dl, SDL_WIN_NAME + ".zip")
+    try:
+        if not (os.path.isfile(z) and sha256_file(z) == SDL_WIN_SHA256):
+            log("downloading SDL2, for PlayStation and other gamepads (about 1 MB)")
+            fetch(SDL_WIN_URL, z, log, SDL_WIN_SHA256, "SDL2")
+        tmp = P.sdl_win + ".tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        safe_extract(z, tmp)
+        missing = [f for f in SDL_WIN_FILES if not os.path.isfile(os.path.join(tmp, f))]
+        if missing:
+            raise Fail("the SDL2 download has no %s" % ", ".join(missing))
+        replace_dir(tmp, P.sdl_win)
+        os.remove(z)
+        return True
+    except (Fail, OSError, zipfile.BadZipFile) as e:
+        log("SDL2 not installed (%s): PlayStation and other non-Xbox gamepads will not work; Xbox pads and the keyboard do" % e)
+        return False
+
+
+def place_sdl_win(P, log):
+    """Windows: SDL2.dll and its licence beside the built game. The game uses the DLL only from its own folder."""
+    if not WINDOWS or not install_sdl_win(P, log):
+        return
+    for f in SDL_WIN_FILES:
+        out = f
+        src, dst = os.path.join(P.sdl_win, f), os.path.join(P.game, out)
+        try:
+            if not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
+                shutil.copyfile(src, dst + ".new")
+                os.replace(dst + ".new", dst)
+        except OSError as e:   # SDL2.dll in use by a running game: the copy there is the same release anyway
+            log("could not place %s beside the game (%s)" % (out, e))
+
+
 def install_toolchain(P, log):
     if not WINDOWS:
         miss = linux_missing(P)
@@ -561,6 +607,7 @@ def install_toolchain(P, log):
         safe_extract(z, tmp)
         replace_dir(tmp, P.pydir)
         os.remove(z)
+    install_sdl_win(P, log)
     if not toolchain_ok(P):
         raise Fail("the compiler did not unpack correctly; delete the tools folder and try again")
 
@@ -1479,6 +1526,7 @@ def compile_game(P, C, log, progress=None):
         raise Fail("the build tools are not downloaded yet (Update tab)")
     if built_ok(P, C):
         log("game is up to date")
+        place_sdl_win(P, log)   # a game built before SDL2 came along gets it too
         return
     src, hdr = _sources(P)
     hh = hashlib.sha256(b"".join(file_bytes(p) for p in hdr)).hexdigest()
@@ -1568,6 +1616,7 @@ def compile_game(P, C, log, progress=None):
     bk = build_key(P)
     C.set("build_watch", bk if _source_watches(P) else None)   # this build can close itself when the launcher ends (play)
     C.set("build_key", bk)
+    place_sdl_win(P, log)
     log("game built: %s" % P.exe)
 
 
@@ -1651,18 +1700,19 @@ SETTINGS = [
     ("fullscreen", "Video", "Start in fullscreen", "bool", B01, "0",
      "1 = start in fullscreen (F11 or Alt+Enter toggles)"),
     ("window_size", "Video", "Window size", "combo", ["auto", "640x480", "800x600", "960x720", "1280x960", "1600x1200",
-                                                      "1280x720", "1600x900", "1920x1080"], "auto",
+                                                      "1280x720", "1600x900", "1920x1080", "2560x1080", "3840x1080"], "auto",
      "Window size in pixels (WxH), e.g. 1280x960. auto = 960x720"),
     ("fullscreen_size", "Video", "Fullscreen resolution", "combo", ["native", "1024x768", "1280x960", "1280x720",
                                                                      "1600x1200", "1920x1080", "2560x1440", "3840x2160"], "native",
      "Fullscreen resolution (WxH) or native = the desktop's own resolution"),
-    ("widescreen", "Video", "Widescreen (experimental)", "choice", ["off", "16:9", "16:10", "21:9"], "off",
-     "Widescreen (experimental): off, or the shape such as 16:9, 16:10, 21:9. Shows more scenery at the sides in 3D scenes (F10 cycles)"),
+    ("widescreen", "Video", "Widescreen (experimental)", "choice", ["off", "16:9", "16:10", "21:9", "32:9"], "off",
+     "Widescreen (experimental): off, or the shape such as 16:9, 16:10, 21:9, 32:9. Shows more scenery at the sides in 3D scenes (F10 cycles)"),
     ("upscale", "Video", "Upscaler", "choice", ["off", "fsr"], "off",
      "off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100"),
     ("fsr_sharpness", "Video", "FSR sharpness (0-100)", "combo", ["0", "25", "50", "80", "100"], "80", None),
-    ("skip_intro", "Gameplay", "Skip the intro movies", "bool", B01, "1",
-     "1 = skip the movies shown when the game starts (the publisher, the developer and the intro), 0 = show them"),
+    ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["after_first", "always", "never"], "after_first",
+     "The movies shown when the game starts (the publisher, the developer and the intro): after_first = play them at "
+     "the first start only, always = skip them every time, never = always play them"),
     ("cpu_assist", "Gameplay", "Hold 30 fps in busy scenes", "bool", B01, "1",
      "1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns"),
     ("volume", "Audio", "Volume (percent)", "choice", ["0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"], "100",
@@ -1672,6 +1722,8 @@ SETTINGS = [
     ("dualshock", "Gameplay", "DualShock pad (sticks, rumble)", "bool", B01, "1",
      "Controllers. dualshock = 0 makes the game see a plain digital pad (no sticks, no rumble)."),
     ("rumble", "Gameplay", "Rumble", "bool", B01, "1", None),
+    ("stick_deadzone", "Gameplay", "Stick deadzone (percent)", "combo", ["0", "5", "10", "15", "20", "25", "30"], "10",
+     "Stick travel from the centre, in percent (0 to 50), that counts as centred: raise it if the bike drifts"),
     ("tap_hold", "Gameplay", "Keep quick key taps", "bool", B01, "1",
      "1 = a quick key tap always reaches the game (each press lasts 4 frames at least), 0 = keys exactly as held"),
     ("player2", "Gameplay", "Second gamepad is player 2", "bool", B01, "1",
@@ -1700,9 +1752,14 @@ SCHEMA = {s[0]: s for s in SETTINGS}
 SETTING_TABS = ["Gameplay", "Video", "Input", "Audio", "Debug", "All settings"]
 
 
+CONFIG_VERSION = 3   # layout version of dmrecomp.ini, as CONFIG_VERSION in runtime/host_common.c; the game migrates old files
+
+
 def default_ini_text():
     out = ["# dmrecomp settings. Delete this file to get the defaults back.",
-           "# The defaults give the original console picture.", ""]
+           "# The defaults give the original console picture.", "",
+           "# Layout version of this file: the game updates it, leave it as it is",
+           "config_version = %d" % CONFIG_VERSION, ""]
     for key, _tab, _lab, _kind, _ch, dflt, comment in SETTINGS:
         if comment:
             out.append("# " + comment)
@@ -1715,7 +1772,8 @@ _INI_LINE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
 
 def read_ini(path, strict=False):
     """Settings in the file (name -> value); the defaults for anything missing. A file that is not there gives the
-    defaults, as the game sees it; one that cannot be read does too, unless strict: then OSError is raised."""
+    defaults, as the game sees it; one that cannot be read does too, unless strict: then OSError is raised.
+    config_version is left out: it belongs to the game, so it is never shown or written back (write_ini keeps its line)."""
     vals = {s[0]: s[5] for s in SETTINGS}
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -1724,7 +1782,7 @@ def read_ini(path, strict=False):
                 if not s or s[0] in "#;":
                     continue
                 m = _INI_LINE.match(line)
-                if m:
+                if m and m.group(1).lower() not in ("config_version", "intro_seen"):
                     vals[m.group(1).lower()] = m.group(2)
     except FileNotFoundError:
         pass

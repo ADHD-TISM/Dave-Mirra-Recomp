@@ -10,6 +10,7 @@
 #include "host.h"
 #include "game.h"   /* GAME_NAME: written into gen/ by tools/regen.py */
 #include "gfx.h"
+#include "near_clip.h"
 
 #ifdef _WIN32
 /* A Windows laptop with two graphics chips runs a program on the integrated one unless the program asks for the other. These two
@@ -17,13 +18,32 @@
    change no system setting and do nothing on a machine with one chip. */
 __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+/* --stats: the work the calling thread has done, in millions of processor cycles (QueryThreadCycleTime counts every
+   cycle it ran; GetThreadTimes only moves at each 15.6 ms clock tick, too coarse for a block of 60 frames) */
+__declspec(dllimport) int __stdcall QueryThreadCycleTime(void *, unsigned long long *);
+__declspec(dllimport) void *__stdcall GetCurrentThread(void);
+static double thread_mcycles(void) {
+    unsigned long long c;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &c)) return 0;
+    return (double)c / 1e6;
+}
+#define THREAD_WORK_UNIT "Mcyc"
+#else
+#include <time.h>
+static double thread_mcycles(void) {   /* here: ms the thread ran, which is exact enough */
+    struct timespec t;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+#define THREAD_WORK_UNIT "ms"
 #endif
 
 static u32 *fb; static int fb_w = 640, fb_h = 480;
 static double last_frame;   /* ms */
 static int turbo;
 int g_turbo, g_auto_start;   /* test aids: --turbo, --auto-start N */
-int g_skip_intro = 1;        /* skip_intro = 1 (default): Start is pressed for the player while the movies shown at start-up play */
+int g_skip_intro = 2;        /* skip_intro: 0 never, 1 always, 2 after_first (default): Start is pressed for the player while the movies shown at start-up play */
+static int g_intro_seen;      /* intro_seen = 1: the start-up movies have played once, so after_first skips them */
 unsigned g_mdec_frames;      /* movie pictures decoded since start (mdec.c); never reset, unlike g_stat_mdec */
 static unsigned input_frame;
 #include "script_parse.h"   /* host_set_script: the --script / --script-file button script */
@@ -33,7 +53,9 @@ static u16 pad_state[2] = { 0xffff, 0xffff };
 static u8 pad_axes[2][4] = { { 128, 128, 128, 128 }, { 128, 128, 128, 128 } };
 static int pad_found[2];      /* a gamepad is plugged in for this player */
 static int log_input;         /* DM_LOG_INPUT is set (a test aid): every change of player 1's buttons is printed */
-static int test_nopad;        /* DMRECOMP_GFX_TEST has "nopad": gamepads are not read, so a scripted run cannot be disturbed by one */
+static int test_nopad;        /* DMRECOMP_GFX_TEST has "nopad": gamepads, mouse buttons and keys are not read, so a scripted
+                                 run cannot be disturbed by them. Keys too: a test window comes to the front when it opens,
+                                 and whatever is typed then would reach the game (a golden run once played out differently) */
 static int pads_need_focus;   /* started by RecompLauncher: gamepads count only while the window is in front (host_init) */
 /* Gamepads left to RecompLauncher's overlay: its window took the front from the game's. Only once the game has been in
    front: a window that never got the front (a launcher start Windows kept behind) still has its gamepad. */
@@ -44,11 +66,12 @@ static int pads_away(void) {
     return was_in_front;
 }
 int g_rumble = 1, g_player2 = 1;
+static int g_stick_deadzone = 10;   /* ini stick_deadzone, percent: see deadzone() */
 int g_tap_hold = 1;   /* ini tap_hold (host.h): 0 gives the key timing from before 936cf23 */
 static int g_volume = 100;    /* volume: percent, 0 to 100 */
 extern int g_pad_analog[2], g_dualshock;
 
-static int key(int k) { return k && plat_key(k); }
+static int key(int k) { return k && !test_nopad && plat_key(k); }
 
 /* ----------------------------------------------------------- config --- */
 /* Settings come from dmrecomp.ini in the working directory (written with the
@@ -163,9 +186,17 @@ int host_set_option(const char *name, const char *val) {
     if (!_stricmp(name, "integer_scale")) { g_integer_scale = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "fullscreen")) { g_fullscreen = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "cpu_assist")) { g_cpu_assist = atoi(val) != 0; return 1; }
-    if (!_stricmp(name, "skip_intro")) { g_skip_intro = atoi(val) != 0; return 1; }
+    if (!_stricmp(name, "skip_intro")) {   /* 0 and 1 are the names before config_version 3 */
+        if (!_stricmp(val, "never") || !strcmp(val, "0")) g_skip_intro = 0;
+        else if (!_stricmp(val, "always") || !strcmp(val, "1")) g_skip_intro = 1;
+        else if (!_stricmp(val, "after_first")) g_skip_intro = 2;
+        else return 0;
+        return 1;
+    }
+    if (!_stricmp(name, "intro_seen")) { g_intro_seen = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "rumble")) { g_rumble = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "tap_hold")) { g_tap_hold = atoi(val) != 0; return 1; }
+    if (!_stricmp(name, "stick_deadzone")) { char *e; long v = strtol(val, &e, 10); if (e == val || *e || v < 0 || v > 50) return 0; g_stick_deadzone = (int)v; return 1; }
     if (!_stricmp(name, "volume")) { char *e; long v = strtol(val, &e, 10); if (e == val || *e || v < 0 || v > 100) return 0; g_volume = (int)v; return 1; }
     if (!_stricmp(name, "dualshock")) { g_dualshock = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "player2")) { g_player2 = atoi(val); return 1; }   /* 2 = always present (tests) */
@@ -208,10 +239,76 @@ int host_set_option(const char *name, const char *val) {
     }
     return 0;
 }
+/* The layout version of dmrecomp.ini. A file without a config_version line is version 1 (every release up to v1.2.6).
+   Raise it when a setting is renamed, or its values or default change in a way an old file must be told about, and add
+   the step from the old version to config_migrate. The launcher writes the same number (CONFIG_VERSION in dmlauncher.py). */
+#define CONFIG_VERSION 3
+static void config_store(const char *name, const char *val);   /* host_menu.h: replace or add one line of the file */
+/* Copy the file to <path>.v<N>.bak before a migration changes it. An existing backup is kept (it is the older one).
+   Returns 0 when no backup could be made: then the file is not migrated this time. */
+static int config_backup(const char *path, int ver) {
+    char bak[540]; snprintf(bak, sizeof bak, "%s.v%d.bak", path, ver);
+    FILE *t = fopen(bak, "rb"); if (t) { fclose(t); return 1; }
+    FILE *in = fopen(path, "rb"); if (!in) return 0;
+    FILE *out = fopen(bak, "wb"); if (!out) { fclose(in); return 0; }
+    char buf[4096]; size_t n; int ok = 1;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    if (!ok) remove(bak);
+    return ok;
+}
+/* Bring a file from version ver up to CONFIG_VERSION, one step at a time. Each step changes lines with config_store
+   and, for a value it changes, calls host_set_option too, so this run uses the new value at once. */
+static void config_migrate(const char *path, int ver) {
+    if (!config_backup(path, ver)) { fprintf(stderr, "%s: could not back it up; not updated to version %d\n", path, CONFIG_VERSION); return; }
+    for (int v = ver; v < CONFIG_VERSION; v++) {
+        switch (v) {
+        case 1: break;   /* 1 -> 2: no setting changed; the file only gets its config_version line */
+        case 2:          /* 2 -> 3: skip_intro gains after_first, the new default. The old 1 (skip) becomes after_first with the
+                            movies already seen: this player has started the game before, and nothing they see changes. */
+            if (g_skip_intro == 1) { config_store("skip_intro", "after_first"); config_store("intro_seen", "1"); g_skip_intro = 2; g_intro_seen = 1; }
+            else if (g_skip_intro == 0) config_store("skip_intro", "never");
+            break;
+        }
+    }
+    char num[16]; snprintf(num, sizeof num, "%d", CONFIG_VERSION);
+    config_store("config_version", num);
+    fprintf(stderr, "%s: updated from version %d to %d (the old file is %s.v%d.bak)\n", path, ver, CONFIG_VERSION, path, ver);
+}
+/* A number setting from the file that is out of range: the nearest value the game takes, written into out.
+   Returns 0 when the value is not a number of that kind (then it stays not understood). --set is not clamped. */
+static int config_clamp(const char *name, const char *val, char *out, size_t n) {
+    char *e; long v = strtol(val, &e, 10);
+    if (!_stricmp(name, "volume") || !_stricmp(name, "fsr_sharpness")) {
+        if (e == val || *e) return 0;
+        snprintf(out, n, "%ld", v < 0 ? 0 : v > 100 ? 100 : v); return 1;
+    }
+    if (!_stricmp(name, "stick_deadzone")) {
+        if (e == val || *e) return 0;
+        snprintf(out, n, "%ld", v < 0 ? 0 : v > 50 ? 50 : v); return 1;
+    }
+    if (!_stricmp(name, "scale")) {
+        if (e == val || *e) return 0;
+        snprintf(out, n, "%d", v < 2 ? 1 : v < 3 ? 2 : 4); return 1;
+    }
+    if (!_stricmp(name, "window_size") || !_stricmp(name, "fullscreen_size")) {
+        int a, b; char tail;
+        if (sscanf(val, "%dx%d%c", &a, &b, &tail) != 2) return 0;
+        a = a < 320 ? 320 : a > 16384 ? 16384 : a;
+        b = b < 240 ? 240 : b > 16384 ? 16384 : b;
+        snprintf(out, n, "%dx%d", a, b); return 1;
+    }
+    return 0;
+}
 static void config_write_default(const char *path) {
     FILE *f = fopen(path, "w"); if (!f) return;
     fprintf(f, "# dmrecomp settings. Delete this file to get the defaults back.\n"
                "# The defaults give the original console picture.\n\n"
+               "# Layout version of this file: the game updates it, leave it as it is\n"
+               "config_version = %d\n\n", CONFIG_VERSION);
+    fprintf(f,
                "# Internal 3D resolution: 1 = original, 2 or 4 = sharper (F6 cycles while playing)\n"
                "scale = 1\n"
                "# 1 = drop to a lower scale by itself when the game cannot hold full speed at 2 or 4\n"
@@ -233,15 +330,18 @@ static void config_write_default(const char *path) {
                "window_size = auto\n"
                "# Fullscreen resolution (WxH) or native = the desktop's own resolution\n"
                "fullscreen_size = native\n"
-               "# Widescreen (experimental): off, or the shape such as 16:9, 16:10, 21:9. Shows more scenery at the sides in 3D scenes (F10 cycles)\n"
+               "# Widescreen (experimental): off, or the shape such as 16:9, 16:10, 21:9, 32:9. Shows more scenery at the sides in 3D scenes (F10 cycles)\n"
                "widescreen = off\n"
                "# off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100\n"
                "upscale = off\n"
                "fsr_sharpness = 80\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"
                "cpu_assist = 1\n"
-               "# 1 = skip the movies shown when the game starts (the publisher, the developer and the intro), 0 = show them\n"
-               "skip_intro = 1\n"
+               "# The movies shown when the game starts (the publisher, the developer and the intro): after_first = play them at\n"
+               "# the first start only, always = skip them every time, never = always play them\n"
+               "skip_intro = after_first\n"
+               "# 1 = they have played once (the game sets it; 0 plays them again at the next start)\n"
+               "intro_seen = 0\n"
                "# Sound volume in percent, 0 to 100 (also in the menu while playing)\n"
                "volume = 100\n"
                "# 1 = echo effect the console adds in levels, 0 = dry sound\n"
@@ -249,6 +349,8 @@ static void config_write_default(const char *path) {
                "# Controllers. dualshock = 0 makes the game see a plain digital pad (no sticks, no rumble).\n"
                "dualshock = 1\n"
                "rumble = 1\n"
+               "# Stick travel from the centre, in percent (0 to 50), that counts as centred: raise it if the bike drifts\n"
+               "stick_deadzone = 10\n"
                "# 1 = a quick key tap always reaches the game (each press lasts 4 frames at least), 0 = keys exactly as held\n"
                "tap_hold = 1\n"
                "# 1 = a second gamepad, when plugged in, is player 2\n"
@@ -290,15 +392,43 @@ void host_load_config(const char *path) {
     pad_menu[0] = X_BACK; pad_menu[1] = X_START;   /* the default, before the file and the command line */
     FILE *f = fopen(path, "r");
     if (!f) { config_write_default(path); return; }
-    char line[256]; int n = 0;
+    char line[256]; int n = 0, ver = 1;   /* no config_version line: version 1 */
+    struct { char name[32], val[32]; } fix[16]; int nfix = 0;   /* lines that were out of range, written back below */
     while (fgets(line, sizeof line, f)) {
         n++;
         char *s = trim(line), *eq = strchr(s, '=');
         if (!*s || *s == '#' || *s == ';') continue;
-        if (eq) { *eq = 0; if (host_set_option(trim(s), trim(eq + 1))) continue; }
+        if (eq) {
+            *eq = 0;
+            char *name = trim(s), *val = trim(eq + 1), fixed[32];
+            if (!_stricmp(name, "config_version")) {
+                char *e; long v = strtol(val, &e, 10);
+                if (e != val && !*e && v >= 1 && v <= 1000000) { ver = (int)v; continue; }
+            }
+            else if (host_set_option(name, val)) continue;
+            else if (config_clamp(name, val, fixed, sizeof fixed) && host_set_option(name, fixed)) {
+                fprintf(stderr, "%s line %d: %s = %s is out of range; using %s\n", path, n, name, val, fixed);
+                if (nfix < 16 && strlen(name) < sizeof fix[0].name) {
+                    snprintf(fix[nfix].name, sizeof fix[0].name, "%s", name);
+                    snprintf(fix[nfix].val, sizeof fix[0].val, "%s", fixed); nfix++;
+                }
+                continue;
+            }
+        }
         fprintf(stderr, "%s line %d: not understood\n", path, n);
     }
     fclose(f);
+    if (ver > CONFIG_VERSION)
+        fprintf(stderr, "%s: written by a newer build (version %d, this one knows %d); settings it does not know are skipped\n",
+                path, ver, CONFIG_VERSION);
+    else if (ver < CONFIG_VERSION) config_migrate(path, ver);
+    /* the value used goes into the file, so the warning is given once and not at every start. A newer build's file is
+       left alone: its range for the setting may be wider */
+    if (ver <= CONFIG_VERSION)
+        for (int i = 0; i < nfix; i++) {
+            config_store(fix[i].name, fix[i].val);
+            fprintf(stderr, "%s: %s = %s written to the file\n", path, fix[i].name, fix[i].val);
+        }
 }
 
 static int xsrc(const HostPad *p, int s) {
@@ -317,6 +447,17 @@ static int xsrc(const HostPad *p, int s) {
 /* the gamepad controls that open the in-game menu are held */
 static int pad_menu_held(const HostPad *p) { return pad_menu[0] && xsrc(p, pad_menu[0]) && (!pad_menu[1] || xsrc(p, pad_menu[1])); }
 static u8 axis(int v, int flip) { v = (flip ? -v : v) / 256 + 128; return (u8)(v < 0 ? 0 : v > 255 ? 255 : v); }
+/* stick_deadzone: percent of the stick's travel, measured from the centre in any direction, that reads as centred.
+   Past it the rest of the travel is stretched to the full range, so a small push past the edge is a small value
+   (no jump) and the stick still reaches full scale. Round, not per axis, so diagonals are not pulled to the axes. */
+static void deadzone(int16_t *x, int16_t *y) {
+    double fx = *x, fy = *y, m = sqrt(fx * fx + fy * fy), dz = g_stick_deadzone * 327.67;
+    if (m <= dz) { *x = *y = 0; return; }
+    /* not limited to the circle: a stick pushed into a corner still gives full scale on both axes, as before */
+    double out = (m - dz) / (32767 - dz) * 32767;
+    fx *= out / m; fy *= out / m;
+    *x = (int16_t)(fx > 32767 ? 32767 : fx < -32768 ? -32768 : fx); *y = (int16_t)(fy > 32767 ? 32767 : fy < -32768 ? -32768 : fy);
+}
 
 static int wheel_waiting[2];   /* wheel notches (up, down) not yet turned into a press */
 static int mouse_clicks_own;   /* the in-game menu reads the buttons itself: they are not turned into pad buttons */
@@ -381,8 +522,7 @@ static void poll_input(void) {
     }
     turbo = key(key_turbo);
     static int hot_down[6];   /* a display key acts once when it goes down */
-    for (int i = 0; i < 6; i++) { int d = key(hotkeys[i]); if (d && !hot_down[i]) host_hotkey(i); hot_down[i] = d; }
-    int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
+    for (int i = 0; i < 6; i++) { int d = key(hotkeys[i]); if (d && !hot_down[i]) host_hotkey(i); hot_down[i] = d; }    int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
     mouse_input(&b[0]);
     /* looking for a controller that is not there is slow, so only retry once a second */
     int look = (probe++ % 60) == 0;
@@ -396,6 +536,7 @@ static void poll_input(void) {
         if (!pad_found[n]) continue;
         for (int i = 0; i < 16; i++) if (xsrc(&s, padmap[i])) b[n] |= (u16)(1 << i);
         if (n == 0 && pad_menu_held(&s) && plat_focused()) menu_held = 1;   /* a gamepad is read without the focus too */
+        deadzone(&s.lx, &s.ly); deadzone(&s.rx, &s.ry);
         if (g_pad_analog[n]) {
             pad_axes[n][0] = axis(s.rx, 0); pad_axes[n][1] = axis(s.ry, 1);
             pad_axes[n][2] = axis(s.lx, 0); pad_axes[n][3] = axis(s.ly, 1);
@@ -413,12 +554,16 @@ static void poll_input(void) {
        off for the rest of the session once no picture has come for 5 seconds (the menu is up), or when no movie has started in
        the first minute. A movie watched later, from the menus, is left alone. It stays out of a run that uses --auto-start
        or a button script: those press Start themselves, and their frame numbers were chosen without it. */
-    if (g_skip_intro && !g_auto_start && !script_n) {
+    if (g_skip_intro && !g_auto_start && !script_n) {   /* after_first watches the first start too, to note that it ran */
+        int skip = g_skip_intro == 1 || g_intro_seen;
         static unsigned seen, last_at; static int state;   /* 0 = waiting for the first movie, 1 = in the movies, 2 = done */
         if (state < 2 && g_mdec_frames != seen) { seen = g_mdec_frames; last_at = input_frame; state = 1; }
         if (state == 1) {
-            if (input_frame - last_at > 300) state = 2;
-            else if (input_frame - last_at < 12 && input_frame % 16 < 4) b[0] |= 1 << 3;
+            if (input_frame - last_at > 300) {
+                state = 2;
+                if (g_skip_intro == 2 && !g_intro_seen) { g_intro_seen = 1; config_store("intro_seen", "1"); }   /* played once */
+            }
+            else if (skip && input_frame - last_at < 12 && input_frame % 16 < 4) b[0] |= 1 << 3;
         } else if (state == 0 && input_frame > 3600) state = 2;
     }
     if (g_auto_start && (!script_n || input_frame < script[0].frame) &&
@@ -473,7 +618,7 @@ void host_hotkey(int which) {
     case HOT_SCALE: g_gpu_scale = g_gpu_scale == 1 ? 2 : g_gpu_scale == 2 ? 4 : 1; gpu_set_scale(); break;
     case HOT_FILTER: g_filter = !g_filter; break;
     case HOT_ASPECT: g_aspect = !g_aspect; break;
-    case HOT_WIDE: ws_ratio = ws_ratio == 0 ? 16.0 / 9 : ws_ratio < 2 ? 21.0 / 9 : 0; break;
+    case HOT_WIDE: ws_ratio = ws_ratio == 0 ? 16.0 / 9 : ws_ratio < 2 ? 21.0 / 9 : ws_ratio < 3 ? 32.0 / 9 : 0; break;   /* off, 16:9, 21:9, 32:9 */
     case HOT_FSR: g_upscale = !g_upscale; break;
     }
     show_settings();
@@ -484,30 +629,40 @@ void host_hotkey(int which) {
    the hardware registers, where a read takes a CD response byte or a pad byte, clears a timer flag or takes MDEC data.
    Where such a function saved the caller's sp in one of the scratchpad's last 2 words (main_800273ec does), the walk goes
    on from there, after a '|'; where it did not, the walk ends with the scratchpad. */
-static void print_stack(u32 hi, int max) {
+static void print_stack(FILE *o, u32 hi, int max) {
     u32 p = PHYS(cpu.r[29]), off, next = 0; int k = 0;
     if (IS_SCR(p)) {
         for (off = p & 0x3fcu; off < 0x400u && k < max; off += 4) {
             u32 w; memcpy(&w, psx_scratch + off, 4);
             if (off >= 0x3f8u && w >= 0x801f0000u && w < 0x80200000u && !(w & 3)) next = w;   /* the saved sp, not a return address */
-            else if (w >= 0x80010000u && w < hi && !(w & 3)) { fprintf(stderr, " %08x", w); k++; }
+            else if (w >= 0x80010000u && w < hi && !(w & 3)) { fprintf(o, " %08x", w); k++; }
         }
         if (!next) return;
-        fprintf(stderr, " |"); p = PHYS(next);
+        fprintf(o, " |"); p = PHYS(next);
     }
-    if (!IS_RAM(p)) { fprintf(stderr, " (sp is not in memory)"); return; }
+    if (!IS_RAM(p)) { fprintf(o, " (sp is not in memory)"); return; }
     for (off = p & 0x1ffffcu; off < 0x200000u && k < max; off += 4) {
         u32 w; memcpy(&w, psx_ram + off, 4);
-        if (w >= 0x80010000u && w < hi && !(w & 3)) { fprintf(stderr, " %08x", w); k++; }
+        if (w >= 0x80010000u && w < hi && !(w & 3)) { fprintf(o, " %08x", w); k++; }
     }
 }
 static unsigned run_frames;   /* frames since start, for host_quit's report */
+/* For crash.c: where the game stood and what the display ran with. Called from the crash report's own thread while the
+   thread that crashed waits, so it only reads. */
+void host_crash_report(FILE *o) {
+    static const char *const rname[3] = { "gl", "vulkan", "auto" };
+    fprintf(o, "game time: %u s (%u frames)\n", run_frames / 60, run_frames);
+    fprintf(o, "guest: ra=%08x sp=%08x sr=%08x istat=%03x imask=%03x\n", cpu.r[31], cpu.r[29], cpu.sr, i_stat, i_mask);
+    fprintf(o, "guest return addresses on the stack:"); print_stack(o, 0x80200000u, 24); fprintf(o, "\n");
+    fprintf(o, "display: renderer=%s gpu_gl=%d scale=%d widescreen=%.3f upscale=%d fullscreen=%d\n",
+            rname[g_renderer >= 0 && g_renderer <= 2 ? g_renderer : 2], g_gpu_gl, g_gpu_scale, ws_ratio, g_upscale, g_fullscreen);
+}
 void host_quit(void) {
     /* where the game stood when it was closed: after a freeze this is the trace that is left (the game's messages go to a
        log file when it is started from the launcher) */
     fprintf(stderr, "[exit] closed after %u s of game time: ra=%08x sp=%08x sr=%08x istat=%03x imask=%03x\n", run_frames / 60, cpu.r[31], cpu.r[29], cpu.sr, i_stat, i_mask);
     fprintf(stderr, "[exit] guest return addresses on the stack:");
-    print_stack(0x80200000u, 24);
+    print_stack(stderr, 0x80200000u, 24);
     fprintf(stderr, "\n");
     bios_report_stall("exit", 1);
     { void ach_shutdown(void); ach_shutdown(); }
@@ -740,6 +895,7 @@ void host_frame(void) {
     if (t_last_exit != 0) t_guest += t_enter - t_last_exit;
     frame_no++;
     run_frames = frame_no;
+    { extern unsigned g_crash_test_frame; if (g_crash_test_frame && frame_no == g_crash_test_frame) { void crash_test(void); crash_test(); } }
     debug_frame(frame_no);
     { void ach_frame(void); ach_frame(); }   /* achievement rules on this frame's memory (nothing without RecompLauncher) */
     {   /* stall watchdog: no flips, movie frames, disc reads or drawing for 10 s means the game is stuck (a long load or movie still flips or finishes sooner) */
@@ -750,7 +906,7 @@ void host_frame(void) {
         else if (++still % 600 == 0) {
             fprintf(stderr, "[watchdog] no flips, movie frames, disc reads or drawing for %u s: ra=%08x sp=%08x sr=%08x istat=%03x imask=%03x\n", still / 60, cpu.r[31], cpu.r[29], cpu.sr, i_stat, i_mask);
             fprintf(stderr, "[watchdog] guest return addresses on the stack:");
-            print_stack(0x80200000u, 24);
+            print_stack(stderr, 0x80200000u, 24);
             fprintf(stderr, "\n");
             bios_report_stall("watchdog", 0);
         }
@@ -761,16 +917,22 @@ void host_frame(void) {
         if (frame_no % 3600 == 0) {
             static unsigned f0, m0;
             fprintf(stderr, "[state] minute %u: %u flips, %u movie pictures; ra=%08x sp=%08x; stack:", frame_no / 3600, g_flip_total - f0, g_mdec_frames - m0, cpu.r[31], cpu.r[29]);
-            print_stack(0x80200000u, 8);
+            print_stack(stderr, 0x80200000u, 8);
             fprintf(stderr, "\n");
             f0 = g_flip_total; m0 = g_mdec_frames;
         }
     }
-    if (g_stats && frame_no % 60 == 0) { fprintf(stderr, "[time] guest=%.0fms host=%.0fms per 60 frames\n", t_guest, t_host); t_guest = t_host = 0; }
+    if (g_stats && frame_no % 60 == 0) {
+        /* cpu= is the work this thread did (not the time it waited): other programs on the machine add little to it, so
+           tools/golden.py compares that one */
+        static double cpu_last; double cpu = thread_mcycles();
+        fprintf(stderr, "[time] guest=%.0fms host=%.0fms cpu=%.1f" THREAD_WORK_UNIT " per 60 frames\n", t_guest, t_host, cpu_last > 0 ? cpu - cpu_last : 0.0);
+        cpu_last = cpu; t_guest = t_host = 0;
+    }
     if (g_stats && frame_no % 60 == 0) {
         fprintf(stderr, "[stats] t=%us mdec=%u sectors=%u prims=%u flips=%u ra=%08x sp=%08x exc=%d sr=%08x istat=%03x imask=%03x\n", frame_no / 60, g_stat_mdec, g_stat_sectors, g_stat_prims, g_stat_flips, cpu.r[31], cpu.r[29], bios_in_exception, cpu.sr, i_stat, i_mask);
         g_stat_mdec = g_stat_sectors = g_stat_prims = g_stat_flips = 0;
-        if (g_stats > 1) { fprintf(stderr, "[stack]"); print_stack(0x800ee000u, 40); fprintf(stderr, "\n"); }
+        if (g_stats > 1) { fprintf(stderr, "[stack]"); print_stack(stderr, 0x800ee000u, 40); fprintf(stderr, "\n"); }
     }
     static u64 last_audio_cycles;
     static s16 mix[4096 * 2];

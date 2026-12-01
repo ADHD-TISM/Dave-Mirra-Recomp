@@ -75,11 +75,11 @@ def driver(win, n=0):
     check("the icon's largest picture is a 256-pixel PNG", bool(png) and png[16:24] == (256).to_bytes(4, "big") * 2)
     check("nothing is written before a choice", ini() == A_INI)
     check("no Save button", not any(isinstance(w, ttk.Button) and str(w.cget("text")) == "Save" for w in walk(win)))
-    pick("Skip the intro movies", "0")
+    pick("Skip the intro movies", "never")
     pump(0.15)
     check("not written at once (the timer)", val("dmbmx", "skip_intro") is None)
     pump(1.0)
-    check("a ticked box is saved by itself", val("dmbmx", "skip_intro") == "0", repr(val("dmbmx", "skip_intro")))
+    check("a picked choice is saved by itself", val("dmbmx", "skip_intro") == "never", repr(val("dmbmx", "skip_intro")))
     check("the file keeps its comment and its unknown line", "# my note" in ini() and val("dmbmx", "foo") == "bar")
     check("the label says Saved", "Saved" in texts())
     # typed fields: nothing is written letter by letter
@@ -565,6 +565,19 @@ def close_with_starter():
     finally:
         os.getppid, dml.FROZEN, dml.CLOSE_WAIT = old
 
+def config_version():
+    """config_version belongs to the game: a new file gets it, the settings never show it, and a save keeps its line."""
+    d = os.path.join(T, "cfgver"); os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, "dmrecomp.ini")
+    check("config_version: in a new file", ("config_version = %d" % dml.CONFIG_VERSION) in dml.default_ini_text().splitlines())
+    open(p, "w", newline="\n").write("config_version = 7\nscale = 2\n")
+    check("config_version: not among the settings", "config_version" not in dml.read_ini(p))
+    dml.write_ini(p, {"scale": "4"})
+    check("config_version: kept by a save", open(p).read().splitlines()[:2] == ["config_version = 7", "scale = 4"])
+    os.remove(p)
+    dml.write_ini(p, {"scale": "2"})
+    check("config_version: a save with no file writes it", ("config_version = %d" % dml.CONFIG_VERSION) in open(p).read().splitlines())
+
 def one_folder():
     """How the launcher tells a one-folder build (exe beside _internal) from a one-file one, and which game watches it."""
     H = os.path.join(T, "onefolder"); os.makedirs(os.path.join(H, "_internal"))
@@ -769,6 +782,7 @@ def watch_or_job():
 
 tk.Tk.mainloop = driver
 dml.gui(T)
+config_version()
 run_log()
 lone_script()
 new_paths()

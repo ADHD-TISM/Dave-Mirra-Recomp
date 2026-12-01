@@ -265,26 +265,110 @@ static void mc_flush_events(void) {
 static void mc_sum(u8 *f) { u8 x = 0; for (int i = 0; i < 127; i++) x ^= f[i]; f[127] = x; }
 /* move a file; replace = 0 fails when the target exists instead of replacing it */
 #ifdef _WIN32
+#include <io.h>
 __declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long flags);
-static int file_move(const char *from, const char *to, int replace) { return MoveFileExA(from, to, replace ? 1 /* MOVEFILE_REPLACE_EXISTING */ : 0); }
+static int file_move(const char *from, const char *to, int replace) {   /* 1 = MOVEFILE_REPLACE_EXISTING, 8 = MOVEFILE_WRITE_THROUGH */
+    return MoveFileExA(from, to, replace ? 1 | 8 : 8);
+}
+static int file_sync(FILE *f) { return fflush(f) == 0 && _commit(_fileno(f)) == 0; }
 #else
 #include <unistd.h>
 static int file_move(const char *from, const char *to, int replace) {
     if (!replace && access(to, F_OK) == 0) return 0;
     return rename(from, to) == 0;   /* replaces the target in one step */
 }
+static int file_sync(FILE *f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }
 #endif
+/* write n bytes to `path` through `path`.tmp: the data reaches the disk before it takes the old file's place, so a crash
+   or power cut leaves either the old file or the new one, never half of each */
+static int file_write_atomic(const char *path, const void *data, size_t n) {
+    char tmp[300]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    int ok = f && fwrite(data, 1, n, f) == n && file_sync(f);
+    if (f && fclose(f)) ok = 0;
+    if (ok) ok = file_move(tmp, path, 1);
+    if (!ok) remove(tmp);
+    return ok;
+}
+/* Backups: before the first save of each run, the card as it was is kept as .bak1, and the older ones move down to .bak2
+   and .bak3 (the oldest is dropped). So a save gone wrong can be undone back to any of the last 3 runs that saved.
+   A card that matches .bak1 already is not backed up again, so runs that write the same data do not push out older backups. */
+#define MC_BACKUPS 3
+static int mc_backed_up[2];
+static void mc_backup(void) {
+    if (mc_backed_up[mc_slot]) return;
+    mc_backed_up[mc_slot] = 1;
+    const char *p = g_memcard_path[mc_slot];
+    static u8 cur[MC_SIZE], old[MC_SIZE];
+    FILE *f = fopen(p, "rb");
+    if (!f) return;   /* a new card: nothing to keep */
+    size_t n = fread(cur, 1, MC_SIZE, f); fclose(f);
+    if (n != MC_SIZE) return;
+    char a[300], b[300];
+    snprintf(a, sizeof a, "%s.bak1", p);
+    if ((f = fopen(a, "rb"))) {
+        size_t m = fread(old, 1, MC_SIZE, f); fclose(f);
+        if (m == MC_SIZE && memcmp(cur, old, MC_SIZE) == 0) return;
+    }
+    for (int k = MC_BACKUPS; k > 1; k--) {   /* .bak2 -> .bak3, .bak1 -> .bak2; a missing one is skipped */
+        snprintf(a, sizeof a, "%s.bak%d", p, k - 1); snprintf(b, sizeof b, "%s.bak%d", p, k);
+        file_move(a, b, 1);
+    }
+    snprintf(a, sizeof a, "%s.bak1", p);
+    if (file_write_atomic(a, cur, MC_SIZE)) fprintf(stderr, "[card] kept the card as it was in %s\n", a);
+    else fprintf(stderr, "[card] could not write the backup %s; saving goes ahead without it\n", a);
+}
 static int mc_nosave[2];   /* set when an unrecognised card file could not be moved aside */
+
+/* Restoring a backup (the in-game menu). The game keeps the card in memory and saves on its own, so a restore while it
+   runs would be saved over: the menu closes the game after one, and saving is off for that card until then. The card
+   being replaced is kept as .bak1 first (the others move down), so a restore can be undone the same way. */
+static int mc_read_image(const char *path, u8 *buf) {   /* 1 = a 128 KB card image */
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    size_t n = fread(buf, 1, MC_SIZE, f); int more = fgetc(f) != EOF; fclose(f);
+    return n == MC_SIZE && !more && buf[0] == 'M' && buf[1] == 'C';
+}
+#include <sys/stat.h>
+/* backup k (1..MC_BACKUPS) of card slot (0 or 1): 1 when it is there and is a card image; *when = its time */
+int host_card_backup(int slot, int k, long long *when) {
+    static u8 buf[MC_SIZE];
+    char p[300]; snprintf(p, sizeof p, "%s.bak%d", g_memcard_path[slot & 1], k);
+    if (!mc_read_image(p, buf)) return 0;
+    struct stat st; *when = stat(p, &st) == 0 ? (long long)st.st_mtime : 0;
+    return 1;
+}
+const char *host_card_path(int slot) { return g_memcard_path[slot & 1]; }
+int host_card_restore(int slot, int k) {
+    slot &= 1;
+    static u8 want[MC_SIZE], cur[MC_SIZE];
+    const char *p = g_memcard_path[slot];
+    char a[300], b[300]; snprintf(a, sizeof a, "%s.bak%d", p, k);
+    if (!mc_read_image(a, want)) { fprintf(stderr, "[card] %s is not a card image; nothing restored\n", a); return 0; }
+    int have = mc_read_image(p, cur);
+    if (have) {   /* keep the card being replaced, as a save would (mc_backup), unless it is .bak1 already */
+        snprintf(a, sizeof a, "%s.bak1", p);
+        static u8 b1[MC_SIZE];
+        if (!(mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0)) {
+            for (int j = MC_BACKUPS; j > 1; j--) {
+                snprintf(a, sizeof a, "%s.bak%d", p, j - 1); snprintf(b, sizeof b, "%s.bak%d", p, j);
+                file_move(a, b, 1);
+            }
+            snprintf(a, sizeof a, "%s.bak1", p);
+            if (!file_write_atomic(a, cur, MC_SIZE)) { fprintf(stderr, "[card] could not keep %s as %s; nothing restored\n", p, a); return 0; }
+        }
+    }
+    if (!file_write_atomic(p, want, MC_SIZE)) { fprintf(stderr, "[card] could not write %s; nothing restored\n", p); return 0; }
+    mc_nosave[slot] = 1;   /* the game's own copy in memory must not be saved over it before it closes */
+    fprintf(stderr, "[card] %s restored from backup %d%s\n", p, k, have ? " (the card it replaced is now .bak1)" : "");
+    return 1;
+}
 static void mc_save(void) {
     if (mc_nosave[mc_slot]) return;
-    /* write a temporary file, then replace the card image, so a failed or interrupted write cannot destroy the old one */
-    static int warned;
-    char tmp[300]; snprintf(tmp, sizeof tmp, "%s.tmp", g_memcard_path[mc_slot]);
-    FILE *f = fopen(tmp, "wb");
-    int ok = f && fwrite(mc, 1, MC_SIZE, f) == MC_SIZE;
-    if (f && fclose(f)) ok = 0;
-    if (ok) ok = file_move(tmp, g_memcard_path[mc_slot], 1);
-    if (!ok && !warned) { warned = 1; fprintf(stderr, "[card] cannot write %s: saves will not persist\n", g_memcard_path[mc_slot]); }
+    static int warned[2];
+    mc_backup();
+    if (!file_write_atomic(g_memcard_path[mc_slot], mc, MC_SIZE) && !warned[mc_slot]) {
+        warned[mc_slot] = 1; fprintf(stderr, "[card] cannot write %s: saves will not persist\n", g_memcard_path[mc_slot]);
+    }
 }
 static void mc_format(void) {
     memset(mc, 0, MC_SIZE);

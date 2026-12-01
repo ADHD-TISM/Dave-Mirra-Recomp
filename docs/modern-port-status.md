@@ -1,0 +1,78 @@
+# Modern port status
+
+Where dmrecomp stands against `docs/modern-port-checklist.md`.
+Section numbers match the checklist. Status as of v1.2.6 (8d59790), taken from the README and project notes.
+
+| Mark | Meaning |
+|------|---------|
+| Done | Built and checked. |
+| Partial | Some of the section exists. The "Missing" column lists the rest. |
+| None | Not started. |
+| Blocked | Not possible with the current design. |
+| On hold | Stopped at the user's word. Do not start without asking. |
+
+## P0
+
+| # | Section | Status | Have | Missing |
+|---|---------|--------|------|---------|
+| 1 | Settings menu | Partial | Overlay menu (Escape, `back+start`), game pauses, live scale/filter/aspect/FSR/widescreen/fullscreen/rumble/volume, writes only changed lines, Undo changes (to when the menu opened), Reset to defaults (the menu's own settings), Open log folder, Exit game | Controls page (rebinding is launcher-only), performance page, HUD-free screenshots check |
+| 2 | Graphics API | Partial | Vulkan and OpenGL presentation; `gpu_gl` GPU renderer (prototype, AMD only); GDI fallback; scale 1 pixel-identical | D3D12 (declined before as pointless for a CPU renderer); NVIDIA/Intel tests; GPU renderer out of prototype |
+| 3 | Display and window | Partial | Windowed, exclusive fullscreen (`fullscreen_size`), window size | Monitor picker by name, borderless mode, VRR, frame cap, HDR: not checked |
+| 4 | Resolution scaling | Partial | Internal 1x/2x/4x, `scale_auto`, FSR 1, `integer_scale`, nearest/smooth | 8x, PGXP vertex precision, separate 2D scaling (sprites and movies are enlarged as blocks) |
+| 5 | Widescreen | Partial | 16:9, 16:10, 21:9, 32:9 (menu, F10, both launchers, golden scenario); near-plane clipping with widescreen on (`runtime/near_clip.h`): walls and fences beside the camera drawn whole instead of missing or misshapen; Hor+ via GTE squeeze; HUD squeezed to centre; view cone widened; sky extended | Near-plane clipping is Freestyle BMX only (`near_clip` in its profile; Maximum Remix still shows the gaps at 21:9 and 32:9 until its `vertex_y` is found and it is checked); near clipping checked on the Greenville golden route, the level intro and by hand in Greenville (the game's flag bits in vertex words fixed 2026-11-30), not every level; FOV slider; HUD anchoring (left/right) instead of squeeze. Distance pop-in at the edges is on hold (scrapped by the user 2026-11-24) |
+| 9 | Save files | Partial | Card slots 1 and 2 as standard `.mcd` images; bad files renamed to `.bad`; `--data` folder; atomic write flushed to disk; 3 rotating backups (`.bak1`–`.bak3`, one per run that saves); restore from the menu (Card backup: asks first, keeps the replaced card as `.bak1`, closes the game) | Saves under the user profile by default; restore not tried by hand with a real save. Save states: blocked (guest runs on the host stack) |
+| 10 | Controllers | Partial | XInput pads, player 2, DualShock rumble, key and mouse remap, `pad_*` remap, `pad_menu`, tap hold; `stick_deadzone` (round, rescaled, launcher setting); SDL gamepads on Windows when `SDL2.dll` is beside the exe; the launcher fetches SDL 2.30.9 (pinned) and places it with `README-SDL.txt` after each build; RecompLauncher deadzone slider | A real PlayStation/Switch pad test; profiles, glyphs, hot-plug check, analog mode (left stick acts as d-pad) |
+| 11 | Optimizations | Partial | CPU assist holds 30 fps, `--fullcost` VSync loop, hi-res worker threads, `--stats` | Frame-time graph in the menu, measured 99th percentile, shader cache (GPU renderer) |
+| 11 | Multithreaded rendering | Partial | Hi-res 2x/4x polygons drawn by worker threads (`gpu.c`), queue flushed at present, copy and scale change | Game/render thread split, thread-count setting, multi-thread command recording (GPU renderer), sanitizer run |
+| 14 | Disc handling | Done | Serial check, Redump hashes, `.cue`/`.bin`/`.chd`, ISO refused with a reason, two games by profile | Rev 1 of BMX untested |
+| 15 | Logging and crashes | Partial | `last-run.log` and `previous-run.log` per game; on a crash a `crash-<time>` folder with `crash.txt`, minidump, settings and log copy, and a dialog that opens it (Windows, tested with null write, stack overflow and abort); "Open log folder" in the menu; the newest 5 crash folders kept, older ones deleted at start (a folder with other files left alone) | "Open log folder" not tried by hand (test runs only log it); Linux path untested (no WSL now) |
+| 16 | Regression tests | Partial | `--script`, `--shot-every`, `tools/sweep.py`, `tools/iterate.sh`, `nopad` mode (pads, mouse buttons and keys not read), launchertest 112/112; `tools/golden.py` record/check: 4 scenarios, frames repeat exactly, difference pictures, per-renderer window goldens (gl, vulkan); frame-time check (game-thread cycles per frame, median and 99th percentile per scenario, SLOWER past 25% after 3 tries) | A steadier frame-time measure (cycles vary up to about 30% between runs of one build); goldens for Maximum Remix; a CI job (goldens and times are local, not committed) |
+| 17 | Config versioning | Done | `config_version` (now 3), backup to `.v<N>.bak`, step-by-step migration, newer files left alone, number settings clamped on load and the clamped value written back (warned once); launcher writes and keeps the line | — |
+| 18 | Licences | Partial | Licence files in the repo | One `THIRD_PARTY_LICENSES` list, About page. Not checked in detail |
+
+## P1
+
+| # | Section | Status | Have | Missing |
+|---|---------|--------|------|---------|
+| 6 | Anti-aliasing | None | Supersampling through `scale` only | FXAA, SMAA, MSAA |
+| 7 | ReShade | None | — | Depth buffer without HUD. Needs the GPU renderer; the CPU renderer has no depth to give |
+| 12 | Audio | Partial | Master volume, SPU reverb, SDL resampler | Music/SFX buses, device picker |
+| 13 | Quality-of-life | Partial | Fast-forward key, `skip_intro`, clean Exit | Screenshot key, accessibility options |
+| 19 | Packaging and updates | Done | Launcher builds from the disc, self-update, Windows zip, Linux tar.xz and AppImage, RecompLauncher json | — |
+| 20 | Linux and Steam Deck | On hold | Builds under WSL, AppImage | Real hardware. Paused at the user's word 2026-11-23 |
+| 21 | Input latency | None | — | Measurement, low-latency mode |
+| 22 | Per-game patch database | Partial | `games/<id>.json`: `patches` (checked replacements), `view_cone`, `hud_slot`, `sky_slot` | Menu toggles per patch, descriptions |
+| 23 | Texture replacement | None | — | Texture hashing, pack loader, dump mode |
+| 24 | Localization | None | — | String files, fonts |
+
+## P2
+
+| # | Section | Status | Notes |
+|---|---------|--------|-------|
+| 8 | Ray tracing and GI | None | Needs the GPU renderer plus world-space geometry from the GTE. Largest item |
+| 25 | Mod loader | None | Would build on texture replacement and `patches` |
+| 26 | Photo mode | None | Needs a free camera in the game's camera record |
+| 27 | Frame generation | None | Needs motion vectors and depth: GPU renderer first |
+| 28 | Online play | Blocked | Rollback needs save states, which are blocked |
+| 29 | Platform integration | Partial | Recomp Achievements (ProQuest lists) done; Steam Input not used |
+
+## Suggested first steps
+
+Small P0 gaps, in build order:
+
+1. ~~Config versioning (17).~~ Done.
+2. ~~Crash minidump and crash dialog (15).~~ Done on Windows.
+3. ~~Atomic memory-card writes with 3 backups (9).~~ Done.
+4. ~~Golden-image regression compare (16).~~ Done.
+5. ~~Controller deadzones and SDL gamepads (10).~~ Done; SDL pads still need a hand test with a PlayStation or Switch pad.
+6. ~~32:9 widescreen (5).~~ Done as a setting; the edge culling (on hold) limits how good it looks.
+
+Next small gaps:
+
+7. ~~Clamped settings written back (17).~~ Done.
+8. ~~Open log folder and old crash folder clean-up (15).~~ Done.
+9. ~~Frame-time regression check (16).~~ Done.
+10. ~~Undo changes and Reset to defaults in the menu (1).~~ Done.
+11. ~~Restore a card backup from the menu (9).~~ Done.
+
+When able: multithreaded rendering (11), whenever work touches the renderer.

@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include "hw.h"
 #include "gfx.h"
+#include "near_clip.h"
+#include "game.h"   /* GAME_VERTEX_Y_* (near clipping) */
+#include <math.h>
 
 u16 vram[512 * 1024];
 #define VR(x, y) vram[(((y) & 511) << 10) | ((x) & 1023)]
@@ -119,7 +122,7 @@ static inline void put(const DS *s, u16 *d, u16 c, int semi, int mode) {
    The queue is drained before anything reads the copy or writes it directly. */
 enum { C_TRI, C_PIX, C_FILL };
 typedef struct {
-    u8 type, textured, raw, semi, gouraud, semimode; u16 col;
+    u8 type, textured, raw, semi, gouraud, semimode, big; u16 col;
     int x, y, w, h;
     Vtx v[3]; TexInfo ti; DS ds;
 } Cmd;
@@ -246,17 +249,18 @@ static inline u16 modulate(u16 t, int r, int gg, int b, int x, int y, int dith) 
 /* S = 1 draws into vram. S = HS draws into the high-resolution copy, and only
    the rows of band `id` out of `nb`. */
 static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int textured, int raw, int semi,
-                int gouraud, const TexInfo *ti, int semimode, int S, int id, int nb) {
+                int gouraud, const TexInfo *ti, int semimode, int S, int id, int nb, int big) {
     Vtx s0 = *a0, s1 = *a1, s2 = *a2;
     const Vtx *v0 = &s0, *v1 = &s1, *v2 = &s2;
-    /* reject oversized primitives like the hardware does */
+    /* reject oversized primitives like the hardware does; big = a piece of a polygon cut near the camera (near_clip.h),
+       which the hardware never saw */
     int minx = v0->x, maxx = v0->x, miny = v0->y, maxy = v0->y;
     const Vtx *vv[3] = { v0, v1, v2 };
     for (int i = 1; i < 3; i++) {
         if (vv[i]->x < minx) minx = vv[i]->x; if (vv[i]->x > maxx) maxx = vv[i]->x;
         if (vv[i]->y < miny) miny = vv[i]->y; if (vv[i]->y > maxy) maxy = vv[i]->y;
     }
-    if (maxx - minx >= 1024 || maxy - miny >= 512) return;
+    if (!big && (maxx - minx >= 1024 || maxy - miny >= 512)) return;
     s0.x = s0.x * S + s0.fx * S / 4; s1.x = s1.x * S + s1.fx * S / 4; s2.x = s2.x * S + s2.fx * S / 4;   /* fx is 0 to 3: nothing at S = 1 */
     s0.y *= S; s1.y *= S; s2.y *= S;
     minx *= S; maxx = maxx * S + (S - 1); miny *= S; maxy *= S;
@@ -349,7 +353,7 @@ static void hi_run(int id, int n) {
     for (int k = 0; k < qn; k++) {
         const Cmd *c = &q[k];
         if (c->type == C_TRI) {
-            tri(&c->ds, &c->v[0], &c->v[1], &c->v[2], c->textured, c->raw, c->semi, c->gouraud, &c->ti, c->semimode, S, id, n);
+            tri(&c->ds, &c->v[0], &c->v[1], &c->v[2], c->textured, c->raw, c->semi, c->gouraud, &c->ti, c->semimode, S, id, n, c->big);
         } else if (c->type == C_PIX) {
             for (int j = 0; j < S; j++) {
                 int y = c->y * S + j;
@@ -368,6 +372,165 @@ static void hi_run(int id, int n) {
 
 static inline s32 sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
 
+/* one triangle: into the console picture, and into the 2x / 4x copy or to the graphics card */
+static void draw3(const DS *ds, const Vtx *a, const Vtx *b, const Vtx *c3v, int textured, int raw, int semi, int gouraud,
+                  const TexInfo *ti, int semimode, int big) {
+    tri(ds, a, b, c3v, textured, raw, semi, gouraud, ti, semimode, 1, 0, 1, big);
+    if (glmode) {
+        const Vtx *c3[3] = { a, b, c3v };
+        int minx = c3[0]->x, maxx = minx, miny = c3[0]->y, maxy = miny;
+        for (int i = 1; i < 3; i++) {
+            if (c3[i]->x < minx) minx = c3[i]->x;
+            if (c3[i]->x > maxx) maxx = c3[i]->x;
+            if (c3[i]->y < miny) miny = c3[i]->y;
+            if (c3[i]->y > maxy) maxy = c3[i]->y;
+        }
+        if (!big && (maxx - minx >= 1024 || maxy - miny >= 512)) return;   /* the hardware drops oversized primitives */
+        GPrim p; memset(&p, 0, sizeof p);
+        p.kind = GK_TRI;
+        for (int i = 0; i < 3; i++) { p.vx[i] = c3[i]->x; p.vfx[i] = c3[i]->fx; p.vy[i] = c3[i]->y; p.vr[i] = c3[i]->r; p.vg[i] = c3[i]->g; p.vb[i] = c3[i]->b; p.vu[i] = c3[i]->u; p.vv[i] = c3[i]->v; }
+        p.textured = textured != 0; p.raw = raw != 0; p.semi = semi != 0; p.semimode = semimode;
+        p.dither = ds->dither && (gouraud || (textured && !raw));
+        p.tx = ti->tx; p.ty = ti->ty; p.depth = ti->depth; p.cx = ti->cx; p.cy = ti->cy;
+        p.tw[0] = ds->tw_mask_x; p.tw[1] = ds->tw_mask_y; p.tw[2] = ds->tw_off_x; p.tw[3] = ds->tw_off_y;
+        p.clip[0] = ds->dx1; p.clip[1] = ds->dy1; p.clip[2] = ds->dx2; p.clip[3] = ds->dy2;
+        if (big) { if (miny < 0) miny = 0; if (maxy > 511) maxy = 511; }
+        gfx->r_dirty(miny, maxy); gfx->r_submit(&p);
+    } else if (HS > 1) {
+        Cmd *c = hi_cmd(C_TRI);
+        c->v[0] = *a; c->v[1] = *b; c->v[2] = *c3v; c->ti = *ti;
+        c->textured = textured != 0; c->raw = raw != 0; c->semi = semi != 0; c->gouraud = gouraud != 0; c->semimode = (u8)semimode;
+        c->big = (u8)(big != 0);
+    }
+}
+
+/* Widescreen near clipping (near_clip.h): one triangle of a polygon with a corner the console projected wrongly.
+   It is cut where it passes NEAR_Z in front of the camera, every corner the console got wrong is projected again,
+   what is left is cut to a band around the drawing area (so the numbers stay small), and drawn as a fan. Colours
+   and texture places along a cut edge are taken at the same point of the edge as the cut. */
+typedef struct { double x, y, z, r, g, b, u, v; int orig; } NCorner;
+typedef struct { double x, y, r, g, b, u, v; } NScreen;
+static int nclip_z(const NCorner *in, int n, NCorner *out) {
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const NCorner *a = &in[i], *b = &in[(i + 1) % n];
+        int ain = a->z >= NEAR_Z, bin = b->z >= NEAR_Z;
+        if (ain) out[m++] = *a;
+        if (ain != bin) {
+            double t = (NEAR_Z - a->z) / (b->z - a->z);
+            NCorner c = { a->x + t * (b->x - a->x), a->y + t * (b->y - a->y), NEAR_Z, a->r + t * (b->r - a->r),
+                          a->g + t * (b->g - a->g), a->b + t * (b->b - a->b), a->u + t * (b->u - a->u), a->v + t * (b->v - a->v), -1 };
+            out[m++] = c;
+        }
+    }
+    return m;
+}
+static int nclip_band(const NScreen *in, int n, NScreen *out, int axis, double lim, int keep_below) {
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const NScreen *a = &in[i], *b = &in[(i + 1) % n];
+        double av = axis ? a->y : a->x, bv = axis ? b->y : b->x;
+        int ain = keep_below ? av <= lim : av >= lim, bin = keep_below ? bv <= lim : bv >= lim;
+        if (ain) out[m++] = *a;
+        if (ain != bin) {
+            double t = (lim - av) / (bv - av);
+            NScreen c = { a->x + t * (b->x - a->x), a->y + t * (b->y - a->y), a->r + t * (b->r - a->r), a->g + t * (b->g - a->g),
+                          a->b + t * (b->b - a->b), a->u + t * (b->u - a->u), a->v + t * (b->v - a->v) };
+            if (axis) c.y = lim; else c.x = lim;
+            out[m++] = c;
+        }
+    }
+    return m;
+}
+/* one piece, already cut at NEAR_Z and projected: cut to a band 2048 pixels past each edge of vram (far more than any
+   drawing area, small enough for the rasteriser) and draw it as a fan */
+typedef struct { const DS *ds; const TexInfo *ti; int textured, raw, semi, gouraud, semimode, pieces; } NDraw;
+static void near_piece(NDraw *d, const NScreen *sc, int n) {
+    NScreen t1[12], t2[12];
+    int m = nclip_band(sc, n, t1, 0, -2048, 0);
+    m = nclip_band(t1, m, t2, 0, 1024 + 2048, 1);
+    m = nclip_band(t2, m, t1, 1, -2048, 0);
+    m = nclip_band(t1, m, t2, 1, 512 + 2048, 1);
+    if (m < 3) return;
+    Vtx o[12];
+    for (int k = 0; k < m; k++) {
+        double fx = floor(t2[k].x);
+        o[k].x = (int)fx; o[k].fx = (int)((t2[k].x - fx) * 4.0); if (o[k].fx > 3) o[k].fx = 3;
+        o[k].y = (int)floor(t2[k].y + 0.5);
+        o[k].r = (int)(t2[k].r + 0.5); o[k].g = (int)(t2[k].g + 0.5); o[k].b = (int)(t2[k].b + 0.5);
+        o[k].u = (int)(t2[k].u + 0.5); o[k].v = (int)(t2[k].v + 0.5);
+    }
+    for (int k = 1; k + 1 < m; k++) draw3(d->ds, &o[0], &o[k], &o[k + 1], d->textured, d->raw, d->semi, d->gouraud, d->ti, d->semimode, 1);
+}
+/* The console maps textures flat across the screen, which is only right while a polygon's corners are at about the same
+   distance; the games cut what comes close into small polygons for that. A cut polygon reaches from the plane in front
+   of the camera to far away, so it is split here, in 3D (colours and texture places taken at the 3D midpoints, so they
+   are right there), until each piece's corners are within 1.5 times each other's distance or the piece is small on
+   screen. The edges stay straight on screen, so pieces of different sizes meet without gaps. */
+#define NEAR_SPLIT_DEPTH 6
+#define NEAR_SPLIT_PIECES 2048
+static void near_split(NDraw *d, const NCorner *c, const NScreen *s, int depth) {
+    double zmin = c[0].z, zmax = c[0].z, xmin = s[0].x, xmax = s[0].x, ymin = s[0].y, ymax = s[0].y;
+    for (int k = 1; k < 3; k++) {
+        if (c[k].z < zmin) zmin = c[k].z; if (c[k].z > zmax) zmax = c[k].z;
+        if (s[k].x < xmin) xmin = s[k].x; if (s[k].x > xmax) xmax = s[k].x;
+        if (s[k].y < ymin) ymin = s[k].y; if (s[k].y > ymax) ymax = s[k].y;
+    }
+    int small = xmax - xmin < 8 && ymax - ymin < 8;
+    if (depth >= NEAR_SPLIT_DEPTH || d->pieces >= NEAR_SPLIT_PIECES || small || zmax <= zmin * 1.5) {
+        d->pieces++; near_piece(d, s, 3); return;
+    }
+    /* the midpoints of the three edges, in 3D and on screen */
+    NCorner m[3]; NScreen ms[3];
+    for (int k = 0; k < 3; k++) {
+        const NCorner *a = &c[k], *b = &c[(k + 1) % 3];
+        NCorner t = { (a->x + b->x) / 2, (a->y + b->y) / 2, (a->z + b->z) / 2, (a->r + b->r) / 2, (a->g + b->g) / 2,
+                      (a->b + b->b) / 2, (a->u + b->u) / 2, (a->v + b->v) / 2, -1 };
+        m[k] = t;
+        /* on screen: where the 3D midpoint lands on the straight edge between the two ends' screen places */
+        double w = b->z / (a->z + b->z);   /* perspective: the 3D midpoint is nearer the nearer end on screen */
+        NScreen u = { s[k].x + w * (s[(k + 1) % 3].x - s[k].x), s[k].y + w * (s[(k + 1) % 3].y - s[k].y),
+                      t.r, t.g, t.b, t.u, t.v };
+        ms[k] = u;
+    }
+    NCorner q[3]; NScreen qs[3];
+#define NEAR_SUB(i0, s0, i1, s1, i2, s2) do { q[0] = i0; q[1] = i1; q[2] = i2; qs[0] = s0; qs[1] = s1; qs[2] = s2; \
+                                              near_split(d, q, qs, depth + 1); } while (0)
+    NEAR_SUB(c[0], s[0], m[0], ms[0], m[2], ms[2]);
+    NEAR_SUB(m[0], ms[0], c[1], s[1], m[1], ms[1]);
+    NEAR_SUB(m[2], ms[2], m[1], ms[1], c[2], s[2]);
+    NEAR_SUB(m[0], ms[0], m[1], ms[1], m[2], ms[2]);
+#undef NEAR_SUB
+}
+static void near_tri(const DS *ds, const Vtx *v, const NearVtx *nv, const int *idx, int textured, int raw, int semi, int gouraud,
+                     const TexInfo *ti, int semimode) {
+    NCorner in[3], cz[4];
+    for (int k = 0; k < 3; k++) {
+        const Vtx *s = &v[idx[k]]; const NearVtx *p = &nv[idx[k]];
+        NCorner c = { p->x, p->y, p->z, s->r, s->g, s->b, s->u, s->v, idx[k] };
+        in[k] = c;
+    }
+    int n = nclip_z(in, 3, cz);
+    if (n < 3) return;   /* all of it behind the plane */
+    NScreen sc[4];
+    for (int k = 0; k < n; k++) {
+        double x, y;
+        if (cz[k].orig >= 0 && nv[cz[k].orig].exact) { x = v[cz[k].orig].x; y = v[cz[k].orig].y; }   /* the console's own place */
+        else {
+            s64 sx16; s32 sy; const NearVtx *p = &nv[cz[k].orig >= 0 ? cz[k].orig : idx[0]];
+            near_project(p, (s32)cz[k].x, (s32)cz[k].y, (s32)cz[k].z, &sx16, &sy);
+            x = (double)sx16 / 65536.0 + g.ox; y = (double)sy + g.oy;
+        }
+        NScreen s = { x, y, cz[k].r, cz[k].g, cz[k].b, cz[k].u, cz[k].v };
+        sc[k] = s;
+    }
+    NDraw d = { ds, ti, textured, raw, semi, gouraud, semimode, 0 };
+    for (int k = 1; k + 1 < n; k++) {
+        NCorner c3[3] = { cz[0], cz[k], cz[k + 1] }; NScreen s3[3] = { sc[0], sc[k], sc[k + 1] };
+        near_split(&d, c3, s3, 0);
+    }
+}
+
 /* Widescreen: the 3D picture is squeezed in the GTE and stretched again by the host, which would make everything flat
    that is drawn over it (the HUD, texts) or behind it (the sky) wide. While gpu_2d is set (mem.c: those parts of the list),
    polygons are squeezed here by the same factor, towards the middle of the drawing area, so they keep their shape on
@@ -377,18 +540,36 @@ static inline s32 sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
    squeeze brings it back on screen. */
 int gpu_2d;
 extern int g_ws_kq;
-
 static void cmd_polygon(void) {
     u32 c = fifo[0], op = c >> 24;
     int quad = op & 8, textured = op & 4, semi = op & 2, raw = op & 1, gouraud = op & 0x10;
     int n = quad ? 4 : 3, k = 1;
     Vtx v[4]; TexInfo ti = { 0 }; int projected = 0;   /* corners that came out of the GTE (widescreen) */
     u32 clut = 0, tpage = g.texpage;
+    /* near_clip.h: with widescreen on, the corners of a 3D polygon are looked up; one the console projected wrongly
+       sends the whole polygon to near_tri */
+    NearVtx nv[4]; int nearon = !gpu_2d && near_clip_on(), nearfound = nearon, nearwrong = 0;
     for (int i = 0; i < n; i++) {
         u32 col = (i > 0 && gouraud) ? fifo[k++] : fifo[0];
         u32 xy = fifo[k++];
         v[i].r = col & 0xff; v[i].g = (col >> 8) & 0xff; v[i].b = (col >> 16) & 0xff;
         v[i].x = (gpu_2d == 2 ? (s32)(s16)xy : sx11(xy)) + g.ox; v[i].y = sx11(xy >> 16) + g.oy; v[i].fx = 0;
+        if (nearon) {
+            NearVtx p;
+            if (gte_near_find(xy, &p)) {
+                nv[i] = p;
+                if (!p.exact) {   /* its word is 16 bits wide (gte.c): if it is drawn as it is, place it as the console
+                                     would have: the GTE's clamp to +-1024, then whatever the game did to y */
+                    s32 x = p.sx < -0x400 ? -0x400 : p.sx > 0x3ff ? 0x3ff : p.sx;
+                    s32 y = p.sy < -0x400 ? -0x400 : p.sy > 0x3ff ? 0x3ff : p.sy;
+#ifdef GAME_VERTEX_Y_ADD
+                    if (p.ymode) y = (y + GAME_VERTEX_Y_ADD) >> GAME_VERTEX_Y_SHIFT;
+#endif
+                    v[i].x = sx11((u32)x) + g.ox; v[i].y = sx11((u32)y) + g.oy;
+                    nearwrong = 1;
+                }
+            } else nearfound = 0;   /* other words keep the console's 11 bits: the game relies on them wrapping */
+        }
         if (gpu_2d && gte_sxy_seen(xy)) projected++;
         if (textured) {
             u32 uv = fifo[k++];
@@ -416,33 +597,13 @@ static void cmd_polygon(void) {
     }
     if (raw && !textured) raw = 0;
     DS ds = ds_now();
-    for (int t = 0; t < (quad ? 2 : 1); t++) {
-        tri(&ds, &v[t], &v[t + 1], &v[t + 2], textured, raw, semi, gouraud, &ti, semimode, 1, 0, 1);
-        if (glmode) {
-            const Vtx *c3[3] = { &v[t], &v[t + 1], &v[t + 2] };
-            int minx = c3[0]->x, maxx = minx, miny = c3[0]->y, maxy = miny;
-            for (int i = 1; i < 3; i++) {
-                if (c3[i]->x < minx) minx = c3[i]->x;
-                if (c3[i]->x > maxx) maxx = c3[i]->x;
-                if (c3[i]->y < miny) miny = c3[i]->y;
-                if (c3[i]->y > maxy) maxy = c3[i]->y;
-            }
-            if (maxx - minx >= 1024 || maxy - miny >= 512) continue;   /* the hardware drops oversized primitives */
-            GPrim p; memset(&p, 0, sizeof p);
-            p.kind = GK_TRI;
-            for (int i = 0; i < 3; i++) { p.vx[i] = c3[i]->x; p.vfx[i] = c3[i]->fx; p.vy[i] = c3[i]->y; p.vr[i] = c3[i]->r; p.vg[i] = c3[i]->g; p.vb[i] = c3[i]->b; p.vu[i] = c3[i]->u; p.vv[i] = c3[i]->v; }
-            p.textured = textured != 0; p.raw = raw != 0; p.semi = semi != 0; p.semimode = semimode;
-            p.dither = ds.dither && (gouraud || (textured && !raw));
-            p.tx = ti.tx; p.ty = ti.ty; p.depth = ti.depth; p.cx = ti.cx; p.cy = ti.cy;
-            p.tw[0] = ds.tw_mask_x; p.tw[1] = ds.tw_mask_y; p.tw[2] = ds.tw_off_x; p.tw[3] = ds.tw_off_y;
-            p.clip[0] = ds.dx1; p.clip[1] = ds.dy1; p.clip[2] = ds.dx2; p.clip[3] = ds.dy2;
-            gfx->r_dirty(miny, maxy); gfx->r_submit(&p);
-        } else if (HS > 1) {
-            Cmd *c = hi_cmd(C_TRI);
-            c->v[0] = v[t]; c->v[1] = v[t + 1]; c->v[2] = v[t + 2]; c->ti = ti;
-            c->textured = textured != 0; c->raw = raw != 0; c->semi = semi != 0; c->gouraud = gouraud != 0; c->semimode = (u8)semimode;
-        }
+    if (nearwrong && nearfound) {   /* near_clip.h: cut it at the plane in front of the camera instead */
+        static const int tris[2][3] = { { 0, 1, 2 }, { 1, 2, 3 } };
+        for (int t = 0; t < (quad ? 2 : 1); t++) near_tri(&ds, v, nv, tris[t], textured, raw, semi, gouraud, &ti, semimode);
+        return;
     }
+    for (int t = 0; t < (quad ? 2 : 1); t++)
+        draw3(&ds, &v[t], &v[t + 1], &v[t + 2], textured, raw, semi, gouraud, &ti, semimode, 0);
 }
 
 static void cmd_rect(void) {
