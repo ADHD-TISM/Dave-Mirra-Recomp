@@ -174,9 +174,10 @@ void plat_watch_program(void) {
     if (!pid) return;
     HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     DWORD err = h ? 0 : GetLastError();
-    /* gone already (error 87), or the id now names a newer process: the launcher ended before the game started */
+    /* gone already (error 87), or the id now names another process: newer than the game, or one it may not open (error 5;
+       the launcher runs as the same user, so it can always be opened): the launcher ended before the game started */
     ULONGLONG them = h ? created(h) : 0, us = created(GetCurrentProcess());
-    if (err == ERROR_INVALID_PARAMETER || (them && us && them > us)) {
+    if (err == ERROR_INVALID_PARAMETER || err == ERROR_ACCESS_DENIED || (them && us && them > us)) {
         fprintf(stderr, "[launcher gone] the program that started the game has already ended: the game ends\n");
         ExitProcess(1);
     }

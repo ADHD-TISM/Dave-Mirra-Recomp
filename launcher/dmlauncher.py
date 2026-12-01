@@ -48,7 +48,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/Dave-Mirra-Recomp"
-LAUNCHER_VERSION = "14"
+LAUNCHER_VERSION = "15"
 APP_NAME = "Dave Mirra Freestyle BMX"   # the launcher's name: window, header and dialogs (packaged file "Dave Mirra Freestyle BMX.exe")
 
 # Build tools: llvm-mingw (clang + a MinGW-w64 UCRT sysroot), pinned and checked.
@@ -1884,9 +1884,12 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
     # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
     # it can close itself.
-    job = end_with_us(proc) if WINDOWS and ONE_FOLDER and not watched else None
+    tie = WINDOWS and ONE_FOLDER and not watched
+    job = end_with_us(proc) if tie else None
     try:
         _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
+        if tie and not job:
+            _try_log(log, "the game could not be tied to this launcher: Close Game in RecompLauncher will not end it")
         code = wait_for_game(proc, log)
     finally:
         if job:

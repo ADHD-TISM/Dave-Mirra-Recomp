@@ -193,6 +193,8 @@ compiler and the project only with `--accept-downloads` (a tick on the setup scr
 window and prints `progress <0 to 1> <text>` lines. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
 --disc <.cue> --data <folder> [game options]`, which starts the game, waits for it and exits with the game's own code
 (0 when quit, 1 on a fatal error), or with 4 when it cannot start the game (not built, or the disc image has moved).
+When RecompLauncher's Close Game ends the launcher, the game closes as by its close button (it is ended 10 seconds later
+if it has not).
 Its settings are passed as
 `--set name=value`. With `--data`, the game keeps its settings, memory cards and logs in `<folder>/<game id>/` instead of
 `game/<game id>/`; the first time, the ones already in `game/<game id>/` are copied there (never moved). In

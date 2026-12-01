@@ -586,7 +586,45 @@ def one_folder():
     check("an older front end: no watch", not dml._source_watches(P))
     with open(os.path.join(P.project, "runtime", "plat_win32.c"), "w") as f: f.write('getenv("DMRECOMP_WATCH_PID")\n')
     check("a front end that watches DMRECOMP_WATCH_PID", dml._source_watches(P))
-    check("the project's own front end watches", b"DMRECOMP_WATCH_PID" in open(os.path.join(os.path.dirname(os.path.abspath(SRC)), "..", "runtime", "plat_win32.c"), "rb").read())
+    with open(os.path.join(os.path.dirname(os.path.abspath(SRC)), "..", "runtime", "plat_win32.c"), "rb") as f:
+        check("the project's own front end watches", b"DMRECOMP_WATCH_PID" in f.read())
+    import inspect
+    check("compile_game records whether the game watches", 'C.set("build_watch", _source_watches(P))' in inspect.getsource(dml.compile_game))
+
+def watch_or_job():
+    """play() in a one-folder launcher: a game that watches gets DMRECOMP_WATCH_PID and no job; an older game gets the
+    job and no variable, and a job that cannot be made is said; the window's own Play and a one-file launcher get neither."""
+    if not dml.WINDOWS:
+        return
+    game = os.path.join(T, "standin.py")
+    P = dml.Paths(T); P.use("dmbmx"); P.exe = sys.executable
+    seen = {}
+
+    class FakeGame:
+        pid = 0
+        def __init__(self, args, **kw):
+            seen["env"] = kw.get("env")
+    old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER)
+    dml.subprocess.Popen, dml.wait_for_game = FakeGame, lambda proc, log: 0
+    try:
+        for name, one, watch, wait, job_made, want_env, want_job in (
+                ("one-folder, a game that watches", True, True, True, True, True, False),
+                ("one-folder, an older game", True, False, True, True, False, True),
+                ("one-folder, an older game, no job", True, False, True, False, False, True),
+                ("the window's own Play", True, True, False, True, False, False),
+                ("a one-file launcher", False, True, True, True, False, False)):
+            dml.ONE_FOLDER = one
+            seen.clear(); calls = []; said = []
+            dml.end_with_us = lambda proc: calls.append(proc) or (0x7FFFFFF3 if job_made else None)   # odd: never a real handle
+            C = {"debug_console": False, "debug_flags": [], "build_watch": watch}
+            dml.play(P, C, game, said.append, wait=wait)
+            env = seen.get("env")
+            got_env = bool(env) and env.get("DMRECOMP_WATCH_PID") == str(os.getpid())
+            warned = any("could not be tied" in s for s in said)
+            check("play: %s" % name, got_env == want_env and bool(calls) == want_job and warned == (want_job and not job_made),
+                  "env %r, job %r, said %r" % (got_env, bool(calls), said))
+    finally:
+        dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old
 
 tk.Tk.mainloop = driver
 dml.gui(T)
@@ -596,5 +634,6 @@ new_paths()
 helpers()
 close_with_starter()
 one_folder()
+watch_or_job()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)
