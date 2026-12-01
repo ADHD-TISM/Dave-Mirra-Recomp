@@ -1876,17 +1876,21 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         env["DMRECOMP_WATCH_PID"] = str(os.getpid())
     # RecompLauncher sends the newest .log at the top of its data folder with a crash report. The top file is a second
     # name for this run's log from the start, so it is current even when Close Game ends this launcher before the copy
-    # at the end (that copy is for a disk where a second name cannot be made).
+    # at the end (that copy is for a disk where a second name cannot be made). The link is made under a temporary name
+    # and put in place in one step: where links cannot be made, the last report stays until the copy replaces it.
     linked = False
     if out and P.data:
         top = os.path.join(P.data, RUN_LOG)
+        tmp = top + ".%d.new" % os.getpid()
         try:
-            if os.path.lexists(top):
-                os.remove(top)
-            os.link(os.path.join(P.home, RUN_LOG), top)
+            os.link(os.path.join(P.home, RUN_LOG), tmp)
+            os.replace(tmp, top)
             linked = True
         except (OSError, AttributeError, NotImplementedError):
-            pass
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     try:
         if out:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -1915,10 +1919,18 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             import ctypes
             ctypes.windll.kernel32.CloseHandle(job)
     if out and P.data and not linked:
+        # copied to a new file that then takes the name: writing into the old name could write through another run's link
+        top = os.path.join(P.data, RUN_LOG)
+        tmp = top + ".%d.new" % os.getpid()
         try:
-            shutil.copyfile(os.path.join(P.home, RUN_LOG), os.path.join(P.data, RUN_LOG))
+            shutil.copyfile(os.path.join(P.home, RUN_LOG), tmp)
+            os.replace(tmp, top)
         except OSError as e:
-            log("could not copy %s to %s: %s" % (RUN_LOG, P.data, e))
+            _try_log(log, "could not copy %s to %s: %s" % (RUN_LOG, P.data, e))
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     return code
 
 

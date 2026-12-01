@@ -153,22 +153,27 @@ int plat_wants_fullscreen(void) { return 0; }
    the window exists there is nothing to keep, so the game just ends. Set up at the very start (plat_watch_program),
    read once; without the variable nothing changes. */
 #define WATCH_WAIT_MS 10000
-/* The watch thread's own lines go straight to the stderr handle, not through stdio: a game that hangs while it holds
-   the C library's stderr lock must not stop the watch from closing or ending it. */
-static void watch_say(const char *s) {
+/* The watch never waits on its own log line: the line goes out from a thread of its own, straight to the stderr handle
+   (not through stdio, whose lock a hung game may hold), so a full pipe or a held lock cannot stop the close or the end.
+   The end after WATCH_WAIT_MS is not logged: it comes without the game's [exit] report, which says as much. */
+static DWORD WINAPI watch_say_thread(LPVOID s) {
     HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
     DWORD n;
-    if (e && e != INVALID_HANDLE_VALUE) WriteFile(e, s, (DWORD)strlen(s), &n, NULL);
+    if (e && e != INVALID_HANDLE_VALUE) WriteFile(e, s, (DWORD)strlen((const char *)s), &n, NULL);
+    return 0;
+}
+static void watch_say(const char *s) {
+    HANDLE t = CreateThread(NULL, 0, watch_say_thread, (LPVOID)s, 0, NULL);
+    if (t) CloseHandle(t);
 }
 static DWORD WINAPI watch_program(LPVOID p) {
     WaitForSingleObject((HANDLE)p, INFINITE);
     HWND w = *(HWND volatile *)&wnd;   /* one read: the window the main thread made, or none yet */
-    if (!w) { watch_say("[launcher gone] the program that started the game has ended, and there is no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
-    PostMessageA(w, WM_CLOSE, 0, 0);   /* first the close, then the line about it */
+    if (!w) TerminateProcess(GetCurrentProcess(), 1);   /* no window yet: nothing to keep, the game just ends */
+    PostMessageA(w, WM_CLOSE, 0, 0);
     watch_say("[launcher gone] the program that started the game has ended: closing the game\n");
     Sleep(WATCH_WAIT_MS);
-    watch_say("[launcher gone] the game did not close within 10 s: it was ended\n");   /* WATCH_WAIT_MS */
-    TerminateProcess(GetCurrentProcess(), 1);
+    TerminateProcess(GetCurrentProcess(), 1);   /* it did not close within WATCH_WAIT_MS */
     return 0;
 }
 static ULONGLONG created(HANDLE h) {

@@ -605,6 +605,10 @@ def watch_or_job():
         pid = 0
         def __init__(self, args, **kw):
             seen["env"] = kw.get("env")
+            if P.data:   # what the data folder's log is while the game runs (Close Game may end the launcher now)
+                top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
+                seen["top_is_ours"] = os.path.isfile(top) and os.path.samefile(top, cur)
+                seen["top_text"] = open(top).read() if os.path.isfile(top) else None
     old = (dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER, os.environ.get("DMRECOMP_WATCH_PID"))
     dml.subprocess.Popen, dml.wait_for_game = FakeGame, lambda proc, log: 0
     os.environ["DMRECOMP_WATCH_PID"] = "999999"   # given to this launcher by someone: never passed on as it is
@@ -625,18 +629,33 @@ def watch_or_job():
             dml.play(P, C, game, said.append, wait=wait)
             env = seen.get("env") or {}
             got_env = env.get("DMRECOMP_WATCH_PID") == str(os.getpid())
-            leaked = env.get("DMRECOMP_WATCH_PID") == "999999"
+            leaked = "DMRECOMP_WATCH_PID" in env and not got_env   # unwatched: no variable at all
             warned = any("could not be tied" in s for s in said)
             check("play: %s" % name, got_env == want_env and not leaked and bool(calls) == want_job
                   and warned == (want_job and not job_made), "env %r, leaked %r, job %r, said %r" % (got_env, leaked, bool(calls), said))
         # the log at the top of the data folder is this run's log from the start (Close Game may end us before a copy)
         dml.ONE_FOLDER = False
         P.data = os.path.join(T, "linkdata"); os.makedirs(P.data, exist_ok=True)
-        open(os.path.join(P.data, dml.RUN_LOG), "w").write("an older run\n")
-        dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
         top, cur = os.path.join(P.data, dml.RUN_LOG), os.path.join(P.home, dml.RUN_LOG)
-        check("run: the data folder's log is this run's, from the start", os.path.isfile(top) and os.path.samefile(top, cur)
-              and "an older run" not in open(top).read(), open(top).read()[:60] if os.path.isfile(top) else "missing")
+        open(top, "w").write("an older run\n")
+        seen.clear()
+        dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        check("run: the data folder's log is this run's while the game runs", seen.get("top_is_ours") is True
+              and "an older run" not in (seen.get("top_text") or ""), repr(seen.get("top_text"))[:60])
+        # a disk where a second name cannot be made: the last report stays during the run, then the copy replaces it
+        os.remove(top); open(top, "w").write("an older run\n")
+        real_link = dml.os.link
+        def no_link(a, b):
+            raise OSError(1, "links are not possible here")
+        dml.os.link = no_link
+        seen.clear()
+        try:
+            dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        finally:
+            dml.os.link = real_link
+        check("run: no links: the last report stays while the game runs", seen.get("top_text") == "an older run\n", repr(seen.get("top_text")))
+        check("run: no links: the copy replaces it at the end", open(top).read() == open(cur).read() and not os.path.samefile(top, cur)
+              and not [n for n in os.listdir(P.data) if n.endswith(".new")])
         P.data = None
     finally:
         dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old[:4]
