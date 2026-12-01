@@ -1881,7 +1881,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     linked = False
     if out and P.data:
         top = os.path.join(P.data, RUN_LOG)
-        tmp = top + ".%d.new" % os.getpid()
+        tmp = top + ".%s.new" % os.urandom(8).hex()   # random: launchers on two PCs sharing --data can have the same pid
         try:
             os.link(os.path.join(P.home, RUN_LOG), tmp)
             os.replace(tmp, top)
@@ -1921,7 +1921,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if out and P.data and not linked:
         # copied to a new file that then takes the name: writing into the old name could write through another run's link
         top = os.path.join(P.data, RUN_LOG)
-        tmp = top + ".%d.new" % os.getpid()
+        tmp = top + ".%s.new" % os.urandom(8).hex()   # random: launchers on two PCs sharing --data can have the same pid
         try:
             shutil.copyfile(os.path.join(P.home, RUN_LOG), tmp)
             os.replace(tmp, top)

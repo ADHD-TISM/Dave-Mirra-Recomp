@@ -656,6 +656,23 @@ def watch_or_job():
         check("run: no links: the last report stays while the game runs", seen.get("top_text") == "an older run\n", repr(seen.get("top_text")))
         check("run: no links: the copy replaces it at the end", open(top).read() == open(cur).read() and not os.path.samefile(top, cur)
               and not [n for n in os.listdir(P.data) if n.endswith(".new")])
+        # the link is made but cannot take the name (a reader holds the old report): the old report stays, no temporary is left
+        os.remove(top); open(top, "w").write("an older run\n")
+        real_replace = dml.os.replace
+        def held(a, b):
+            if os.path.normcase(os.path.abspath(b)) == os.path.normcase(os.path.abspath(top)):
+                raise PermissionError(13, "the report is open in another program")
+            return real_replace(a, b)
+        dml.os.replace = held
+        seen.clear(); said = []
+        try:
+            dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        finally:
+            dml.os.replace = real_replace
+        check("run: the report cannot be replaced: it stays, no temporary left, said",
+              seen.get("top_text") == "an older run\n" and open(top).read() == "an older run\n"
+              and not [n for n in os.listdir(P.data) if n.endswith(".new")] and any("could not copy" in s for s in said),
+              "%r %r" % (os.listdir(P.data), said[-1:]))
         P.data = None
     finally:
         dml.subprocess.Popen, dml.end_with_us, dml.wait_for_game, dml.ONE_FOLDER = old[:4]
