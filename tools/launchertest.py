@@ -565,6 +565,29 @@ def close_with_starter():
     finally:
         os.getppid, dml.FROZEN, dml.CLOSE_WAIT = old
 
+def one_folder():
+    """How the launcher tells a one-folder build (exe beside _internal) from a one-file one, and which game watches it."""
+    H = os.path.join(T, "onefolder"); os.makedirs(os.path.join(H, "_internal"))
+    old = (getattr(sys, "_MEIPASS", None), sys.executable, dml.FROZEN)
+    try:
+        dml.FROZEN, sys.executable, sys._MEIPASS = True, os.path.join(H, "Dave Mirra Freestyle BMX.exe"), os.path.join(H, "_internal")
+        check("one-folder: _internal beside the exe", dml._one_folder())
+        sys._MEIPASS = os.path.join(T, "_MEI12345")
+        check("one-file: unpacked to a temporary folder", not dml._one_folder())
+        dml.FROZEN = False
+        check("from source: not one-folder", not dml._one_folder())
+    finally:
+        dml.FROZEN, sys.executable = old[2], old[1]
+        if old[0] is None: del sys._MEIPASS
+        else: sys._MEIPASS = old[0]
+    P = dml.Paths(os.path.join(H, "root")); os.makedirs(os.path.join(P.project, "runtime"))
+    check("a project without the front end: no watch", not dml._source_watches(P))
+    with open(os.path.join(P.project, "runtime", "plat_win32.c"), "w") as f: f.write("/* old */\n")
+    check("an older front end: no watch", not dml._source_watches(P))
+    with open(os.path.join(P.project, "runtime", "plat_win32.c"), "w") as f: f.write('getenv("DMRECOMP_WATCH_PID")\n')
+    check("a front end that watches DMRECOMP_WATCH_PID", dml._source_watches(P))
+    check("the project's own front end watches", b"DMRECOMP_WATCH_PID" in open(os.path.join(os.path.dirname(os.path.abspath(SRC)), "..", "runtime", "plat_win32.c"), "rb").read())
+
 tk.Tk.mainloop = driver
 dml.gui(T)
 run_log()
@@ -572,5 +595,6 @@ lone_script()
 new_paths()
 helpers()
 close_with_starter()
+one_folder()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

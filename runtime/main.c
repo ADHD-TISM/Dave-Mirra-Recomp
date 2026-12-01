@@ -126,6 +126,9 @@ static const char *find_image(void) {
 static int run(int argc, char **argv) {
     const char *img = NULL;
     int fs_given = 0;   /* a fullscreen choice on the command line */
+#if defined(_WIN32) && !defined(DM_SDL)
+    { void plat_watch_program(void); plat_watch_program(); }   /* DMRECOMP_WATCH_PID: close when the launcher ends (RecompLauncher's Close Game) */
+#endif
     void host_load_config(const char *path); int host_set_option(const char *name, const char *val);
     host_load_config("dmrecomp.ini");
     for (int i = 1; i < argc; i++) {

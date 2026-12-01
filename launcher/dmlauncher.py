@@ -73,6 +73,20 @@ PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
 
 FROZEN = bool(getattr(sys, "frozen", False))
 WINDOWS = sys.platform == "win32"
+
+
+def _one_folder():
+    """True when packed by PyInstaller in one-folder mode (the files beside the exe in _internal: the Windows releases
+    from v1.2.7), False for a one-file program (unpacked to a temporary folder at start) or a run from source. Assumes
+    PyInstaller's default contents folder (_internal, one level below the exe), which build_exe.sh uses."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not (FROZEN and meipass):
+        return False
+    norm = lambda p: os.path.normcase(os.path.abspath(p))
+    return norm(os.path.dirname(meipass)) == norm(os.path.dirname(sys.executable))
+
+
+ONE_FOLDER = _one_folder()
 RUN_LOG, RUN_LOG_BEFORE = "last-run.log", "previous-run.log"   # in the game folder: see play
 RUN_NOT_STARTED = 4   # "run" exits with this when it could not start the game (recomplauncher.json exit_codes)
 NO_WINDOW = 0x08000000 if WINDOWS else 0
@@ -204,7 +218,7 @@ class Paths:
         return shutil.which("python3") or "python3"
 
 
-PER_GAME = ("disc", "regen_key", "build_key")   # kept separately for each game
+PER_GAME = ("disc", "regen_key", "build_key", "build_watch")   # kept separately for each game
 
 
 class Config:
@@ -1551,6 +1565,7 @@ def compile_game(P, C, log, progress=None):
     except OSError:
         os.remove(tmp)
         raise Fail("%s is in use: close the game and build again" % EXE_FILE)
+    C.set("build_watch", _source_watches(P))   # the game can close itself when this launcher ends (play)
     C.set("build_key", build_key(P))
     log("game built: %s" % P.exe)
 
@@ -1849,12 +1864,16 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             if out:
                 out.close()
             out = None
+    # one-folder, with a game that can watch this process (built from v1.2.7 source or newer): it closes itself when
+    # this process ends (plat_win32.c plat_watch_program). An older game is put in a job below instead.
+    watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch"))
+    env = dict(os.environ, DMRECOMP_WATCH_PID=str(os.getpid())) if watched else None
     try:
         if out:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                    env=child_env())
+                                    env=child_env(env))
         else:
-            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env())
+            proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
     finally:
         if out:
             out.close()                # the game has its own handle now
@@ -1862,8 +1881,17 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if not wait:
         log(started)
         return None
-    _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
-    code = wait_for_game(proc, log)
+    # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
+    # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
+    # it can close itself.
+    job = end_with_us(proc) if WINDOWS and ONE_FOLDER and not watched else None
+    try:
+        _try_log(log, started)   # a failing print (no one reads this output any more) must not leave the game unwatched
+        code = wait_for_game(proc, log)
+    finally:
+        if job:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(job)
     if out and P.data:   # RecompLauncher sends the newest .log at the top of its data folder with a crash report
         try:
             shutil.copyfile(os.path.join(P.home, RUN_LOG), os.path.join(P.data, RUN_LOG))
@@ -1872,15 +1900,72 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     return code
 
 
+def _source_watches(P):
+    """True when the project's Windows front end watches DMRECOMP_WATCH_PID (runtime/plat_win32.c, v1.2.7 on)."""
+    try:
+        with open(os.path.join(P.project, "runtime", "plat_win32.c"), "rb") as f:
+            return b"DMRECOMP_WATCH_PID" in f.read()
+    except OSError:
+        return False
+
+
+def end_with_us(proc):
+    """Put proc in a job that Windows closes, ending proc, when this launcher ends (RecompLauncher stops the one-folder
+    launcher it started, which is this one). Returns the job handle, or None when that is not possible."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOps", "WriteOps", "OtherOps", "ReadBytes", "WriteBytes",
+                                                       "OtherBytes")]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("Io", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        h = k32.OpenProcess(0x0101, False, proc.pid)   # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        ok = (h and k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))   # extended limits
+              and k32.AssignProcessToJobObject(job, h))
+        if h:
+            k32.CloseHandle(h)
+        if not ok:
+            k32.CloseHandle(job)
+            return None
+        return job
+    except (OSError, AttributeError, ImportError):
+        return None
+
+
 CLOSE_WAIT = 10     # seconds the game gets to close by itself when the starter ended, before it is ended
 
 
 def wait_for_game(proc, log):
-    """Wait until the game ends; return its exit code. The packed Windows launcher runs as two processes: a small
-    starter (PyInstaller's bootloader), which RecompLauncher starts, and this one under it. RecompLauncher's Close Game
-    ends only the starter, so this one watches it too: when the starter ends, the game is asked to close (as by its
-    window's close button), and ended if it is still running CLOSE_WAIT seconds later."""
-    if not (WINDOWS and FROZEN):
+    """Wait until the game ends; return its exit code. A one-file packed Windows launcher runs as two processes: a
+    small starter (PyInstaller's bootloader), which RecompLauncher starts, and this one under it. RecompLauncher's
+    Close Game ends only the starter, so this one watches it too: when the starter ends, the game is asked to close (as
+    by its window's close button), and ended if it is still running CLOSE_WAIT seconds later. A one-folder launcher
+    (the Windows releases from v1.2.7) is one process with no starter: its parent is whatever started it, so it is not
+    watched here; the game watches this process instead (DMRECOMP_WATCH_PID)."""
+    if not (WINDOWS and FROZEN) or ONE_FOLDER:
         return proc.wait()
     try:
         import ctypes

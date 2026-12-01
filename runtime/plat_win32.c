@@ -5,6 +5,7 @@
 #include <mmsystem.h>
 #include <GL/gl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define VK_NO_PROTOTYPES          /* the loader is opened at run time: nothing links against Vulkan */
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -146,6 +147,44 @@ void plat_set_fullscreen(int on, int fs_w, int fs_h) {
 }
 void plat_set_title(const char *title) { SetWindowTextA(wnd, title); }
 int plat_wants_fullscreen(void) { return 0; }
+
+/* DMRECOMP_WATCH_PID=<pid>: the launcher (one-folder build), which RecompLauncher's Close Game ends. When that process
+   ends, close the window as its close button does, and end the game if it is still running WATCH_WAIT_MS later; before
+   the window exists there is nothing to keep, so the game just ends. Set up at the very start (plat_watch_program),
+   read once; without the variable nothing changes. */
+#define WATCH_WAIT_MS 10000
+static DWORD WINAPI watch_program(LPVOID p) {
+    WaitForSingleObject((HANDLE)p, INFINITE);
+    fprintf(stderr, "[launcher gone] the program that started the game has ended: closing the game\n");
+    HWND w = *(HWND volatile *)&wnd;   /* one read: the window the main thread made, or none yet */
+    if (!w) { fprintf(stderr, "[launcher gone] no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
+    PostMessageA(w, WM_CLOSE, 0, 0);
+    Sleep(WATCH_WAIT_MS);
+    fprintf(stderr, "[launcher gone] the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+static ULONGLONG created(HANDLE h) {
+    FILETIME c, x, k, u;
+    return GetProcessTimes(h, &c, &x, &k, &u) ? ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime : 0;
+}
+void plat_watch_program(void) {
+    const char *e = getenv("DMRECOMP_WATCH_PID");
+    DWORD pid = e ? (DWORD)strtoul(e, NULL, 10) : 0;
+    if (!pid) return;
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    DWORD err = h ? 0 : GetLastError();
+    /* gone already (error 87), or the id now names a newer process: the launcher ended before the game started */
+    ULONGLONG them = h ? created(h) : 0, us = created(GetCurrentProcess());
+    if (err == ERROR_INVALID_PARAMETER || (them && us && them > us)) {
+        fprintf(stderr, "[launcher gone] the program that started the game has already ended: the game ends\n");
+        ExitProcess(1);
+    }
+    if (!h) { fprintf(stderr, "[launcher gone] cannot open process %lu (error %lu): not watched\n", (unsigned long)pid, (unsigned long)err); return; }
+    HANDLE t = CreateThread(NULL, 0, watch_program, h, 0, NULL);
+    if (t) CloseHandle(t); else CloseHandle(h);
+}
+
 static int mouse_buttons, mouse_wheel_acc;
 static int mouse_pressed;   /* buttons that went down since the last plat_pump (the menu reads clicks from these) */
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {

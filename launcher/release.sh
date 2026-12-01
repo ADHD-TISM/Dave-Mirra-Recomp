@@ -1,7 +1,8 @@
 #!/bin/sh
 # Pack a release of the launcher with recomplauncher.json beside it, for this system (RecompLauncher installs from these;
 # their names say the system and processor). Attach what it makes to the GitHub release.
-#   Windows: DaveMirraFreestyleBMX-<version>-Windows-x64.zip            (and the exe on its own, for people who download it by hand)
+#   Windows: DaveMirraFreestyleBMX-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX.exe" and its _internal folder
+#            (the launcher needs both: there is no exe on its own any more) and recomplauncher.json at the top
 #   Linux:   DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz, and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
 #            (github.com/AppImage/type2-runtime)> also DaveMirraFreestyleBMX-<version>-Linux-x86_64.AppImage of the same
 #            files (needs mksquashfs). Build it on an old system (Ubuntu 22.04: glibc 2.35) so it runs on newer ones too.
@@ -20,14 +21,25 @@ OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"   # the launcher's setup step then installs exactly this project version
 NAME="Dave Mirra Freestyle BMX"
-pack() {   # pack <archive> <files...>: each file at the top of a .zip or .tar.xz
+pack() {   # pack <archive> <files or folders...>: each at the top of a .zip (a folder with all in it) or .tar.xz
     ${PYTHON:-python} -c '
 import os, sys, tarfile, zipfile
 out, files = sys.argv[1], sys.argv[2:]
 if out.endswith(".zip"):
     with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
-            z.write(f, os.path.basename(f))
+            if not os.path.isdir(f):
+                z.write(f, os.path.basename(f))
+                continue
+            n = 0
+            for r, ds, fs in os.walk(f):
+                ds.sort()
+                for name in sorted(fs):
+                    p = os.path.join(r, name)
+                    z.write(p, os.path.basename(f) + "/" + os.path.relpath(p, f).replace(os.sep, "/"))
+                    n += 1
+            if not n:
+                sys.exit("%s is empty" % f)
 else:
     with tarfile.open(out + ".tmp", "w:xz") as t:
         for f in files:
@@ -59,5 +71,5 @@ case "$(uname -s)" in
             echo "packed $IMG"
         fi ;;
     *)
-        pack "$OUT/DaveMirraFreestyleBMX-$V-Windows-x64.zip" "$OUT/$NAME.exe" "$HERE/../recomplauncher.json" ;;
+        pack "$OUT/DaveMirraFreestyleBMX-$V-Windows-x64.zip" "$OUT/$NAME.exe" "$OUT/_internal" "$HERE/../recomplauncher.json" ;;
 esac

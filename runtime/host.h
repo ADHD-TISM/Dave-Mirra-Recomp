@@ -70,4 +70,6 @@ double plat_now_ms(void);
 void plat_sleep_ms(int ms);
 void plat_message(const char *text);                     /* error box */
 void plat_exit(int code);
+/* Windows (plat_win32.c) only: with DMRECOMP_WATCH_PID set, close the game when that process (the launcher) ends */
+void plat_watch_program(void);
 #endif

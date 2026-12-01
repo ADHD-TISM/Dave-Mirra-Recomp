@@ -164,16 +164,17 @@ cannot be snapshotted).
 
 ## Launcher
 
-`launcher/dmlauncher.py` is a small window with a game list at the top (it chooses the game from your disc image) (Python with Tk, or the one-file exe) that does the
+`launcher/dmlauncher.py` is a small window with a game list at the top (it chooses the game from your disc image) (Python with Tk, or the packed exe) that does the
 setup for you on Windows: **Update** downloads the project and a C compiler (about 200 MB) into
 folders next to the launcher, **Build** checks your disc image, translates the code and builds
 `game/<id>/dmrecomp.exe` (steps that are up to date are skipped), **Play** shows what is ready and starts
 the game, and **Settings** edits `game/<id>/dmrecomp.ini`. The launcher makes a **Dave Mirra BMX** folder next to itself: put your .cue and .bin (or a .chd) there and they are found automatically. A .chd (made by MAME's chdman, version 5, with its usual LZMA, Deflate and FLAC compression) is written out once to a .bin and .cue in `work/chd/` (about 330 MB per game, the same bytes it was made from), because the game and the code translator read those; the launcher reads it with plain Python, so nothing else is needed. **Close the launcher when the game starts** is a checkbox on the Play tab. A **Dark mode** checkbox (it starts from your Windows setting) switches the window's colours. Updates never touch `game/`, so settings and
 saves are kept. `python launcher/dmlauncher.py status|download|update|build|play|update-launcher`
-does the same without a window. `sh launcher/build_exe.sh` (needs PyInstaller) packs it into one file,
-`launcher/dist/Dave Mirra Freestyle BMX.exe`, which needs no Python installed and holds no game code or art (its icon, `launcher/icon.ico`,
-is drawn by `tools/make_icon.py`),
-so it can be shared; put it in its own folder and run it. On Linux run the script, `python3 launcher/dmlauncher.py`
+does the same without a window. `sh launcher/build_exe.sh` (needs PyInstaller) packs it into
+`launcher/dist/Dave Mirra Freestyle BMX.exe` with its `_internal` folder next to it (one-folder mode: virus scanners flag a
+one-file program that unpacks itself at every start more often), which needs no Python installed and holds no game code or
+art (its icon, `launcher/icon.ico`, is drawn by `tools/make_icon.py`), so it can be shared; keep the exe and `_internal`
+together in their own folder and run the exe. On Linux run the script, `python3 launcher/dmlauncher.py`
 (the window needs Tkinter, `python3-tk` on Debian/Ubuntu; `status`, `download`, `build` and `play` work without it). There it
 uses the system's compiler and SDL2 instead of downloading a compiler, and says what to install when they are missing.
 Tested under WSL from the command line only; the Steam Deck, which has no compiler of its own, is not handled yet.

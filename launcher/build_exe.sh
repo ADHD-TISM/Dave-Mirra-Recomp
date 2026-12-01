@@ -1,6 +1,9 @@
 #!/bin/sh
-# Build the one-file launcher: launcher/dist/Dave Mirra Freestyle BMX.exe (no .exe on Linux), with the icon
-# launcher/icon.ico (drawn by tools/make_icon.py) as the file's icon and packed in for the window.
+# Build the launcher, with the icon launcher/icon.ico (drawn by tools/make_icon.py) as the file's icon and packed in
+# for the window. Windows: launcher/dist/Dave Mirra Freestyle BMX.exe with its _internal folder (Python and the
+# packed files) next to it, one-folder mode: a one-file program unpacks itself to a temporary folder at every start,
+# which virus scanners read as a dropper. Linux: the one file launcher/dist/Dave Mirra Freestyle BMX, as before (the
+# AppImage and the .tar.xz carry one program file).
 # Needs Python 3 with Tk and PyInstaller 6 or later (python -m pip install pyinstaller).
 # DIST=<folder> builds into another folder; a relative one is taken from the folder this is run from.
 # RELEASE_TAG=<version> (launcher/release.sh sets it) packs that project version in: RecompLauncher's setup step
@@ -27,7 +30,20 @@ WORK=../build/launcher_pyi
 mkdir -p "$WORK"
 WORK=$(CDPATH= cd -- "$WORK" && pwd)
 printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the launcher takes the newest
-${PYTHON:-python} -m PyInstaller --onefile --windowed --noconfirm --clean --name "Dave Mirra Freestyle BMX" \
-  --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." \
-  --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" dmlauncher.py
+PROG="Dave Mirra Freestyle BMX"
+case "$(uname -s)" in
+    Linux*)
+        ${PYTHON:-python} -m PyInstaller --onefile --windowed --noconfirm --clean --name "$PROG" \
+          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." \
+          --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" dmlauncher.py ;;
+    *)
+        rm -rf "$WORK/onedir"
+        ${PYTHON:-python} -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
+          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." \
+          --distpath "$WORK/onedir" --workpath "$WORK" --specpath "$WORK" dmlauncher.py
+        # PyInstaller makes <dist>/<name>/<name>.exe + _internal; put both at the top of OUT, replacing an older build
+        [ -f "$WORK/onedir/$PROG/$PROG.exe" ] && [ -d "$WORK/onedir/$PROG/_internal" ] || { echo "PyInstaller made no $PROG.exe with _internal" >&2; exit 2; }
+        rm -rf "$OUT/_internal" "$OUT/$PROG.exe"
+        mv "$WORK/onedir/$PROG/$PROG.exe" "$WORK/onedir/$PROG/_internal" "$OUT/" ;;
+esac
 echo "built in $OUT"
