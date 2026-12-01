@@ -40,7 +40,6 @@ import struct
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 import urllib.error
@@ -1965,13 +1964,12 @@ def _publish_and_wait(P, proc, log, started, tie, job, ident):
             with open(os.path.join(P.home, RUN_LOG), "rb") as src:
                 if not os.path.samestat(os.fstat(src.fileno()), ident):
                     raise OSError("the game's log is no longer this run's (another start has moved it aside)")
-                fd, tmp = tempfile.mkstemp(prefix=RUN_LOG + ".", suffix=".new", dir=P.data)
+                # O_EXCL: a name made new for this run alone; 0644 less the umask, as a plain copy would get
+                name = os.path.join(P.data, "%s.%s.new" % (RUN_LOG, os.urandom(8).hex()))
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+                tmp = name
                 with os.fdopen(fd, "wb") as dst:
                     shutil.copyfileobj(src, dst)
-            if not WINDOWS:   # mkstemp makes it owner-only (0600): readable as a plain copy would be
-                mask = os.umask(0)
-                os.umask(mask)
-                os.chmod(tmp, 0o644 & ~mask)
             os.replace(tmp, top)
             tmp = None
         except OSError as e:
