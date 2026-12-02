@@ -13,6 +13,8 @@
   "view_cone": "8007f9a8",
   "hud_slot": 1529,
   "sky_slot": 1,
+  "near_clip": true,
+  "vertex_y": [120, 1],
   "patches": {
     "80040410": ["R[17] = R[21] + 0;", "R[17] = R[21] - ws_sky_left(mr32(R[29] + 0x18u));"],
     "80040414": ["R[2] = (s32)R[17] < 512;", "R[2] = (s32)R[17] < ws_sky_right();"],

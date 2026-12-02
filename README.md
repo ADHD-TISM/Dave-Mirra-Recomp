@@ -164,11 +164,13 @@ what it always did.
 
 The console cannot cut a polygon where it passes the camera: a corner very close to the camera, or behind it, is projected as if it were at
 half the projection distance and pinned to the edge of its range, so a wall or fence beside the camera comes out misshapen or with a gap.
-At 4:3 that happens outside the picture; a wider view brings it in. With widescreen on (Freestyle BMX: `near_clip` in `games/dmbmx.json`),
+At 4:3 that happens outside the picture; a wider view brings it in. With widescreen on (`near_clip` and `vertex_y` in both profiles),
 the GTE keeps where each projected corner is in front of the camera, the GPU step cuts a polygon with such a corner at a plane just in front
 of the camera and projects its corners again exactly, and the facing test of such a triangle uses the corners' places instead of their
 wrong screen positions (`runtime/near_clip.h`). The game's own rule that hides polygons wholly up against the camera (a bush or crate the
-camera passes through) is kept. Maximum Remix does not have it yet: its profile has no `near_clip`, so its widescreen picture is as before.
+camera passes through) is kept. A cut polygon is split into smaller ones in 3D, so its texture bends far less (each piece is still drawn without
+perspective correction, as on the console). Things right beside
+the camera now show their true perspective: the console's projection pulled their near ends into the picture.
 
 `upscale = fsr` runs the picture through FSR 1 (edge-directed upscaling plus sharpening, as two OpenGL shaders) when the window is 
 larger than the game's internal picture; if the graphics driver lacks the needed OpenGL features it falls back to the plain picture. 
