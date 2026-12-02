@@ -316,9 +316,13 @@ static int menu_place(int *cw, int *ch, int *w, int *h) {
     return *w > 0 && *h > 0;   /* a window a pixel or two wide has no room for a 4:3 picture */
 }
 /* the entry (an MI_ number) under the pointer on that page, -1 for none; a row is its highlight bar in menu_draw */
-static int menu_row_at_pointer(int page) {
+/* the entry under the pointer, or -1; *pmx, *pmy get the pointer position the answer was worked out from (-1 when none) */
+static int menu_row_at_pointer(int page, int *pmx, int *pmy) {
     int mx, my, cw, ch, w, h;
-    if (!plat_mouse_pos(&mx, &my) || !menu_place(&cw, &ch, &w, &h)) return -1;
+    *pmx = *pmy = -1;
+    if (!plat_mouse_pos(&mx, &my)) return -1;
+    *pmx = mx; *pmy = my;
+    if (!menu_place(&cw, &ch, &w, &h)) return -1;
     int x = (int)((long long)(mx - (cw - w) / 2) * MENU_W / w), y = (int)((long long)(my - (ch - h) / 2) * MENU_H / h);
     const int top = MENU_ROW_Y(0) - MENU_BAR_UP;   /* the first highlight bar's top */
     if (x < MENU_PX + MENU_BAR_X || x >= MENU_PX + MENU_PW - MENU_BAR_X || y < top) return -1;
@@ -501,8 +505,10 @@ static void menu_run(unsigned frame, const char *test) {
        plat_pump forgets it (plat_key), so it counts in the first turn. Escape and Down at once: Down was lost. */
     u32 early = 0;
     if (!test && g_tap_hold) { early = menu_arrow_keys(); g_tap_hold = 0; early &= ~menu_arrow_keys(); g_tap_hold = 1; }
-    int prev_mouse = mouse_held, last_row = test ? -1 : menu_row_at_pointer(page);   /* a pointer resting on a row does not take the choice */
-    int last_top = menu_top;   /* the scroll of the page last turn */
+    /* a pointer resting on a row does not take the choice: only one that moved since the last turn does. -2: a scripted
+       run's first turn counts as a move, as before */
+    int prev_mouse = mouse_held, last_mx = -2, last_my = -2;
+    if (!test) menu_row_at_pointer(page, &last_mx, &last_my);
     int last_cw = 0, last_ch = 0, last_aspect = g_aspect;
     if (!test) plat_client_size(&last_cw, &last_ch);
     for (;;) {
@@ -528,14 +534,16 @@ static void menu_run(unsigned frame, const char *test) {
                with a value steps back one value, and a right click anywhere else is Back */
             /* a click counts once: as a button that is down now and was not last turn, or as one that went down and
                came up again inside this turn (a fast click, a touchpad tap), which mouse_held never sees */
-            int row = menu_row_at_pointer(page), clicks = (mouse_held & ~prev_mouse) | (test_nopad ? 0 : plat_mouse_pressed());   /* nopad: as mouse_input */
+            int mx, my, row = menu_row_at_pointer(page, &mx, &my), clicks =(mouse_held & ~prev_mouse) | (test_nopad ? 0 : plat_mouse_pressed());   /* nopad: as mouse_input */
             prev_mouse = mouse_held;
             /* The picture moving under a pointer that stays put is not a choice: a change of Fullscreen or Aspect
                resizes or re-centres it, and the window may take a few turns to get its new size. */
             int cw, ch; plat_client_size(&cw, &ch);
-            /* nor is a list scrolling under it (Down on the Controls page): menu_top moved, not the pointer */
-            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && menu_top == last_top && row >= 0 && row != last_row) sel = row;
-            last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect; last_top = menu_top;
+            /* nor is a list scrolling under it (Down on the Controls page): only a pointer that moved chooses, from the
+               same reading the row came from */
+            int moved = mx >= 0 && (mx != last_mx || my != last_my);
+            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && moved) sel = row;
+            last_mx = mx; last_my = my; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {
                 if (row >= 0 && (menu_ini[row] || MI_IS_CTL(row))) { sel = row; hit |= MB_LEFT; }
@@ -559,7 +567,7 @@ static void menu_run(unsigned frame, const char *test) {
             sel = back ? menu_pages[page].from : menu_pages[turn].item[0];
             page = turn; menu_top = 0;
             menu_note[0] = 0; menu_card_armed = 0;
-            if (!test) last_row = menu_row_at_pointer(page);   /* the pointer resting where it was does not choose on the new page */
+            if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* the pointer resting where it was does not choose on the new page */
             if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
             continue;
         }
@@ -618,14 +626,14 @@ static void menu_run(unsigned frame, const char *test) {
                 else if (sel == MI_REVERT) snprintf(menu_note, sizeof menu_note, "%d setting%s set back to when the menu opened.", n, pl);
                 else snprintf(menu_note, sizeof menu_note, "%d setting%s reset. Undo changes brings them back.", n, pl);
                 if (test) fprintf(stderr, "[menu] %s\n", menu_note);
-                if (!test) last_row = menu_row_at_pointer(page);   /* Fullscreen or Aspect may have moved the picture */
+                if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* Fullscreen may have moved the window */
             }
             dir = 1;
         }
         if (dir && menu_ini[sel]) {
             menu_note[0] = 0;
             menu_change(sel, dir); config_store(menu_ini[sel], menu_value(sel, 1));   /* saved at once */
-            if (!test) last_row = menu_row_at_pointer(page);   /* the change may have moved the picture (above) */
+            if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* the change may have moved the window (above) */
         }
         if (page == 0 && (hit & (MB_TRIANGLE | MB_SELECT))) break;
         if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
