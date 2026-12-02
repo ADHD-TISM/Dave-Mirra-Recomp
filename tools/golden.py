@@ -225,7 +225,9 @@ def main(argv):
             # recorded beside the goldens first: they are replaced only by a run that exited cleanly with every frame,
             # and a failed run is kept as <name>.failed to look at
             os.makedirs(gold_root, exist_ok=True)
-            tmp = tempfile.mkdtemp(prefix=name + '.recording-', dir=gold_root)
+            for p in (dest, dest + '.failed'):   # a run stopped while the goldens stood aside: they go back first
+                if not os.path.exists(p) and os.path.exists(p + '.old'): os.replace(p + '.old', p)
+            tmp =tempfile.mkdtemp(prefix=name + '.recording-', dir=gold_root)
             try:
                 code, missing, times = run(exe, cue, name, sc, opts['renderer'], opts['window'], tmp)
                 with open(os.path.join(tmp, 'recorded.json'), 'w') as f:
@@ -250,6 +252,8 @@ def main(argv):
                                             '  missing frames %s' % missing if missing else '', '  ' + work_text(times) if times else ''))
             continue
         gold = os.path.join(gold_root, name)
+        if not os.path.exists(gold) and os.path.isdir(gold + '.old'):   # a record stopped while they stood aside
+            os.replace(gold + '.old', gold)
         if not os.path.isdir(gold):
             print('%-10s NO GOLDENS  run "record" first (%s)' % (name, gold)); failed += 1; continue
         new = tempfile.mkdtemp(prefix='golden-new-')

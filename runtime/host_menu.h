@@ -196,8 +196,10 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     if (now.wide != s->wide) {   /* a shape typed into the file shows as "custom": it is written back as a:b */
         ws_ratio = s->wide; n++;
         char t[24]; snprintf(t, sizeof t, "%s", menu_value(MI_WIDE, 1));
-        if (!strcmp(t, "custom") && ws_text[0] && ws_text_ratio == ws_ratio)
-            snprintf(t, sizeof t, "%s", ws_text);   /* the shape as it was typed (2001:1001 has no a:b with b <= 1000) */
+        /* the shape as it was typed comes first: 2001:1001 has no a:b with b <= 1000, and 1777:1000 would show (and be
+           written) as the 16:9 it is close to */
+        if (ws_ratio > 0 && ws_text[0] && ws_text_ratio == ws_ratio)
+            snprintf(t, sizeof t, "%s", ws_text);
         else if (!strcmp(t, "custom"))
             for (int b = 1; b <= 1000; b++) { double a = ws_ratio * b; if (fabs(a - floor(a + 0.5)) < 1e-6) { snprintf(t, sizeof t, "%d:%d", (int)floor(a + 0.5), b); break; } }
         if (strcmp(t, "custom")) config_store("widescreen", t);
