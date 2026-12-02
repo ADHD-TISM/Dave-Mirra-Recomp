@@ -1008,6 +1008,7 @@ void host_frame(void) {
         if (first) {   /* no time left over: this frame ran late. Half of 120 frames late at scale 2 or 4 means the CPU is too slow for it. */
             static int late, seen, last_scale;
             if (g_gpu_scale != last_scale) { last_scale = g_gpu_scale; late = seen = 0; }   /* F6 or an earlier drop: count afresh */
+            if (g_vsync) late = 0;   /* late frames counted before vsync was turned on do not count either */
             /* with vsync the present may wait for the monitor, and a screen slower than 59.94 Hz then makes every frame
                late though the CPU keeps up: scale_auto does not count frames as late while vsync is on */
             if (g_gpu_scale > 1 && !g_vsync && el > target + target / 8) late++;

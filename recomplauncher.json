@@ -98,7 +98,7 @@
     },
     {
       "id": "vsync", "label": "VSync", "in": "args", "group": "Picture",
-      "help": "On: frames are shown only at the monitor's refresh, so the picture never tears. Where the driver waits for the refresh, a screen below about 60 Hz runs the game slower (sound too) and fast-forward is capped.",
+      "help": "On: frames are shown only at the monitor's refresh, so the picture never tears (Vulkan and OpenGL; not the plain window the game falls back to without them). Where the driver waits for the refresh, a screen below about 60 Hz runs the game slower (sound too) and fast-forward is capped.",
       "choices": [
         { "label": "Game's option", "args": [] },
         { "label": "Off", "args": ["--set", "vsync=0"] },
