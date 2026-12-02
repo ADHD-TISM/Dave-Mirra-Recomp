@@ -588,7 +588,11 @@ def sdl_dll_check(P, log):
         return True
     dll = os.path.join(P.game, "SDL2.dll")
     try:
-        if not os.path.lexists(dll) or (os.path.isfile(dll) and sha256_file(dll) == SDL_WIN_DLL_SHA256):
+        try:
+            st = os.lstat(dll)   # only "no such file" means none: any other failed lookup is not taken as absent
+        except FileNotFoundError:
+            return True
+        if stat.S_ISREG(st.st_mode) and sha256_file(dll) == SDL_WIN_DLL_SHA256:
             return True
         try:
             os.chmod(dll, stat.S_IREAD | stat.S_IWRITE)   # a read-only copy can be removed too

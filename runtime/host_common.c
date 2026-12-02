@@ -261,8 +261,8 @@ static int config_backup(const char *path, int ver) {
 }
 /* Bring a file from version ver up to CONFIG_VERSION, one step at a time. Each step changes lines with config_store
    and, for a value it changes, calls host_set_option too, so this run uses the new value at once. */
-static void config_migrate(const char *path, int ver) {
-    if (!config_backup(path, ver)) { fprintf(stderr, "%s: could not back it up; not updated to version %d\n", path, CONFIG_VERSION); return; }
+static int config_migrate(const char *path, int ver) {   /* 0: no backup could be made, the file is left as it is */
+    if (!config_backup(path, ver)) { fprintf(stderr, "%s: could not back it up; not updated to version %d\n", path, CONFIG_VERSION); return 0; }
     for (int v = ver; v < CONFIG_VERSION; v++) {
         switch (v) {
         case 1: break;   /* 1 -> 2: no setting changed; the file only gets its config_version line */
@@ -276,6 +276,7 @@ static void config_migrate(const char *path, int ver) {
     char num[16]; snprintf(num, sizeof num, "%d", CONFIG_VERSION);
     config_store("config_version", num);
     fprintf(stderr, "%s: updated from version %d to %d (the old file is %s.v%d.bak)\n", path, ver, CONFIG_VERSION, path, ver);
+    return 1;
 }
 /* A number setting from the file that is out of range: the nearest value the game takes, written into out.
    Returns 0 when the value is not a number of that kind (then it stays not understood). --set is not clamped. */
@@ -432,10 +433,10 @@ void host_load_config(const char *path) {
     if (ver > CONFIG_VERSION)
         fprintf(stderr, "%s: written by a newer build (version %d, this one knows %d); settings it does not know are skipped\n",
                 path, ver, CONFIG_VERSION);
-    else if (ver < CONFIG_VERSION) config_migrate(path, ver);
+    int writable = ver == CONFIG_VERSION || (ver < CONFIG_VERSION && config_migrate(path, ver));
     /* the value used goes into the file, so the warning is given once and not at every start. A newer build's file is
-       left alone: its range for the setting may be wider */
-    if (ver <= CONFIG_VERSION)
+       left alone (its range for the setting may be wider), and so is an old one that could not be backed up first */
+    if (writable)
         for (int i = 0; i < nfix; i++) {
             config_store(fix[i].name, fix[i].val);
             fprintf(stderr, "%s: %s = %s written to the file\n", path, fix[i].name, fix[i].val);

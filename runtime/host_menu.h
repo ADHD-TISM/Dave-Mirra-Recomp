@@ -345,7 +345,7 @@ static u32 menu_buttons(void) {
        an arrow bound to Cross would otherwise both move and select with one press, and the selection may be Exit. */
     for (int i = 0; i < 16; i++) for (int j = 0; j < MAXKEYS && keymap[i][j]; j++) {
         int k = keymap[i][j];
-        if (k == HK_UP || k == HK_DOWN || k == HK_LEFT || k == HK_RIGHT || k == HK_ENTER) continue;
+        if (k == HK_UP || k == HK_DOWN || k == HK_LEFT || k == HK_RIGHT || k == HK_ENTER || k == HK_NUMENTER) continue;   /* numenter: Win32 reads it as Enter */
         if (key(k)) { b |= (u16)(1 << i); break; }
     }
     mouse_input(&b);
@@ -384,7 +384,7 @@ static u32 menu_arrow_keys(void) {
         int on = hk[i - 4] != key_menu && key(hk[i - 4]);   /* key_menu may be an arrow (key_parse) */
         for (int j = 0; !on && j < MAXKEYS && keymap[i][j]; j++) {
             int k = keymap[i][j];   /* the arrows mean only their own direction here, as in menu_buttons */
-            on = k != key_menu && k != HK_ESCAPE && k != HK_UP && k != HK_DOWN && k != HK_LEFT && k != HK_RIGHT && k != HK_ENTER && key(k);
+            on = k != key_menu && k != HK_ESCAPE && k != HK_UP && k != HK_DOWN && k != HK_LEFT && k != HK_RIGHT && k != HK_ENTER && k != HK_NUMENTER && key(k);
         }
         if (on) r |= 1u << i;
     }

@@ -433,8 +433,8 @@ int host_card_restore(int slot, int k) {
         snprintf(a, sizeof a, "%s.bak1", p);
         static u8 b1[MC_SIZE];
         if (!(mc_finish_pending(p) && mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && !mc_keep(p, cur)) {
-            remove(hold);
-            fprintf(stderr, "[card] could not keep %s as %s; nothing restored\n", p, a);
+            /* the copy stays: a rotation that began may have moved the chosen backup out already */
+            fprintf(stderr, "[card] could not keep %s as %s; nothing restored (backup %d is kept as %s)\n", p, a, k, hold);
             return 0;
         }
     }

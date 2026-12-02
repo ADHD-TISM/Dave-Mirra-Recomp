@@ -303,6 +303,8 @@ void crash_init(void) {
 
 #else   /* POSIX: Linux, Steam Deck */
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <errno.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
 #include <execinfo.h>
@@ -331,9 +333,15 @@ static void crash_clean(void) {
     crash_prune(names, n);
 }
 int crash_open_folder(void) {
+    /* two forks: the middle one ends at once and is waited for here, so xdg-open is never left as a zombie of the game */
     pid_t p = fork();
-    if (p == 0) { execlp("xdg-open", "xdg-open", ".", (char *)NULL); _exit(127); }
-    return p > 0;
+    if (p == 0) {
+        if (fork() == 0) { execlp("xdg-open", "xdg-open", ".", (char *)NULL); _exit(127); }
+        _exit(0);
+    }
+    if (p < 0) return 0;
+    int st; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+    return 1;
 }
 
 static void on_signal(int sig, siginfo_t *si, void *uc) {

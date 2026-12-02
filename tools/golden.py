@@ -192,7 +192,8 @@ def main(argv):
     if len(pos) != 2 or pos[0] not in ('record', 'check'):
         print(__doc__); return 2
     mode, cue = pos
-    exe = opts['exe'] or os.path.join(ROOT, 'build', 'dmrecomp.exe' if os.name == 'nt' else 'dmrecomp')
+    # absolute: the game runs from an empty temporary folder, where a relative --exe would not be found
+    exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', 'dmrecomp.exe' if os.name == 'nt' else 'dmrecomp'))
     if not os.path.isabs(cue) or not os.path.exists(cue): print('give the absolute path of the .cue'); return 2
     if not os.path.exists(exe): print('no game at %s: build it first or give --exe' % exe); return 2
     kind = opts['renderer'] + ('-window' if opts['window'] else '')
@@ -207,14 +208,23 @@ def main(argv):
         sc = SCENARIOS[name]
         if mode == 'record':
             dest = os.path.join(gold_root, name)
-            shutil.rmtree(dest, ignore_errors=True)
-            code, missing, times = run(exe, cue, name, sc, opts['renderer'], opts['window'], dest)
-            json.dump(dict(scenario=sc, exe=exe, exe_mtime=os.path.getmtime(exe), times=times),
-                      open(os.path.join(dest, 'recorded.json'), 'w'), indent=1)
-            ok = code == 0 and not missing
+            # recorded beside the goldens first: they are replaced only by a run that exited cleanly with every frame,
+            # and a failed run is kept as <name>.failed to look at
+            os.makedirs(gold_root, exist_ok=True)
+            tmp = tempfile.mkdtemp(prefix=name + '.recording-', dir=gold_root)
+            try:
+                code, missing, times = run(exe, cue, name, sc, opts['renderer'], opts['window'], tmp)
+                with open(os.path.join(tmp, 'recorded.json'), 'w') as f:
+                    json.dump(dict(scenario=sc, exe=exe, exe_mtime=os.path.getmtime(exe), times=times), f, indent=1)
+                ok = code == 0 and not missing
+                put = dest if ok else dest + '.failed'
+                shutil.rmtree(put, ignore_errors=True)
+                os.replace(tmp, put)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
             failed += not ok
-            print('%-10s %s  exit %s%s%s' % (name, 'recorded' if ok else 'FAILED', code, '  missing frames %s' % missing if missing else '',
-                                            '  ' + work_text(times) if times else ''))
+            print('%-10s %s  exit %s%s%s' % (name, 'recorded' if ok else 'FAILED (goldens kept; this run is in %s)' % put, code,
+                                            '  missing frames %s' % missing if missing else '', '  ' + work_text(times) if times else ''))
             continue
         gold = os.path.join(gold_root, name)
         if not os.path.isdir(gold):
