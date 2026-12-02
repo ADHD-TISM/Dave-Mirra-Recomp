@@ -566,7 +566,11 @@ static void menu_run(unsigned frame, const char *test) {
                 menu_card_armed = 1;
                 snprintf(menu_note, sizeof menu_note, "Cross again: card %d gets backup #%d, the game closes.", s + 1, k);
             } else if (host_card_restore(s, k)) { quit = 1; break; }   /* the next start loads it */
-            else { menu_card_armed = 0; snprintf(menu_note, sizeof menu_note, "Not restored: the log says why."); }
+            else {   /* a failed restore may have moved the backups down part way: the list is read again, so a retry
+                        picks the backup it shows (the chosen one is kept as .restoringN beside the card, see the log) */
+                menu_cards_scan();
+                snprintf(menu_note, sizeof menu_note, "Not restored: the log says why.");
+            }
             if (test) fprintf(stderr, "[menu] %s\n", menu_note);
             hit &= ~(MB_CROSS | MB_START);
         }
