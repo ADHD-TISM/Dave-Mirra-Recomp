@@ -349,6 +349,11 @@ static int menu_pad_combo;   /* pad_menu is held on player 1's gamepad */
 #else
 #define MENU_NUMENTER (-1)
 #endif
+/* a and k are the same key on this front end: on Win32 Enter and numenter are one (MENU_NUMENTER) */
+static int menu_same_key(int a, int k) {
+    if (a == k) return 1;
+    return MENU_NUMENTER > 0 && ((a == HK_ENTER && k == MENU_NUMENTER) || (a == MENU_NUMENTER && k == HK_ENTER));
+}
 static u32 menu_buttons(void) {
     static unsigned probe;
     u16 b = 0; u32 r;
@@ -426,17 +431,12 @@ static int menu_wait_key(int page, int sel, const char **test) {
             if (k > '9' && k < 'A') continue;
             if (k > 'Z' && k < 256) continue;
             int d = key(k);
-            if (d && !was[k]) return k == HK_ESCAPE || k == key_menu ? 0 : k == HK_DELETE ? -1 : k;
+            if (d && !was[k]) return k == HK_ESCAPE || menu_same_key(k, key_menu) ? 0 : k == HK_DELETE ? -1 : k;
             was[k] = (unsigned char)d;
         }
         menu_draw(page, sel); menu_show(); plat_sleep_ms(16);
     }
     return 0;
-}
-/* a and k are the same key on this front end: on Win32 Enter and numenter are one (MENU_NUMENTER) */
-static int menu_same_key(int a, int k) {
-    if (a == k) return 1;
-    return MENU_NUMENTER > 0 && ((a == HK_ENTER && k == MENU_NUMENTER) || (a == MENU_NUMENTER && k == HK_ENTER));
 }
 /* give console button `bit` key k (or none, k = -1); a note says what happened */
 static void menu_set_key(int bit, int k, const char *label) {
@@ -502,8 +502,7 @@ static void menu_run(unsigned frame, const char *test) {
     u32 early = 0;
     if (!test && g_tap_hold) { early = menu_arrow_keys(); g_tap_hold = 0; early &= ~menu_arrow_keys(); g_tap_hold = 1; }
     int prev_mouse = mouse_held, last_row = test ? -1 : menu_row_at_pointer(page);   /* a pointer resting on a row does not take the choice */
-    int last_mx = -2, last_my = -2;   /* the pointer last turn (-2: none yet, so a scripted run's first turn counts as a move) */
-    if (!test && !plat_mouse_pos(&last_mx, &last_my)) last_mx = last_my = -1;
+    int last_top = menu_top;   /* the scroll of the page last turn */
     int last_cw = 0, last_ch = 0, last_aspect = g_aspect;
     if (!test) plat_client_size(&last_cw, &last_ch);
     for (;;) {
@@ -534,12 +533,9 @@ static void menu_run(unsigned frame, const char *test) {
             /* The picture moving under a pointer that stays put is not a choice: a change of Fullscreen or Aspect
                resizes or re-centres it, and the window may take a few turns to get its new size. */
             int cw, ch; plat_client_size(&cw, &ch);
-            /* nor is a list scrolling under it (Down on the Controls page): only a pointer that moved chooses */
-            int mx, my, moved;
-            if (!plat_mouse_pos(&mx, &my)) mx = my = -1;
-            moved = mx != last_mx || my != last_my; last_mx = mx; last_my = my;
-            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && row != last_row && moved) sel = row;
-            last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
+            /* nor is a list scrolling under it (Down on the Controls page): menu_top moved, not the pointer */
+            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && menu_top == last_top && row >= 0 && row != last_row) sel = row;
+            last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect; last_top = menu_top;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {
                 if (row >= 0 && (menu_ini[row] || MI_IS_CTL(row))) { sel = row; hit |= MB_LEFT; }

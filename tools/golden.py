@@ -217,6 +217,8 @@ def main(argv):
     if opts['exe'] and not opts['game']:
         print('with --exe, give --game too (dmbmx or maxremix): the goldens are kept per game'); return 2
     gid = opts['game'] or game_id()
+    if gid not in ('dmbmx', 'maxremix'):   # it becomes a folder name, and check deletes a folder under it
+        print('--game must be dmbmx or maxremix, not %r' % gid); return 2
     kind = opts['renderer'] + ('-window' if opts['window'] else '')
     gold_root = os.path.join(RUN, 'golden', gid, kind)
     diff_root = os.path.join(RUN, 'golden-diff', gid, kind)
