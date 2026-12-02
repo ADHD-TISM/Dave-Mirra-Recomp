@@ -252,8 +252,9 @@ static DWORD WINAPI crash_worker(LPVOID unused) {
         if (saved) {
             snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nA report was saved in:\n%s\n\n"
                      "Please send that folder along with a bug report.\n\nOpen the folder now?", what, full);
-            if (MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_YESNO | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
-                ShellExecuteA(NULL, "open", full, NULL, NULL, SW_SHOWNORMAL);
+            int yes = MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_YESNO | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
+            SetEvent(crash_dialog_done);   /* answered: opening the folder below comes under crash_filter's bounded wait */
+            if (yes) ShellExecuteA(NULL, "open", full, NULL, NULL, SW_SHOWNORMAL);
         } else {
             snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nNo report could be saved "
                      "(it could not be written in the game's folder).", what);

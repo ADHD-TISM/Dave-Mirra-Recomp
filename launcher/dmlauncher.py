@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -581,17 +582,24 @@ def place_sdl_win(P, log):
 
 def sdl_dll_check(P, log):
     """Windows: the game loads the SDL2.dll beside it. One that is not the pinned build (an older release, a damaged or
-    foreign file) is taken away, so the game reads XInput pads only instead of loading it. At every build and start."""
+    foreign file) is taken away, so the game reads XInput pads only instead of loading it. At every build and start.
+    Returns False when such a file is there and could not be checked or taken away (play then does not start the game)."""
     if not WINDOWS:
-        return
+        return True
     dll = os.path.join(P.game, "SDL2.dll")
     try:
-        if os.path.isfile(dll) and sha256_file(dll) != SDL_WIN_DLL_SHA256:
-            os.remove(dll)
-            log("removed an SDL2.dll beside the game that is not the expected build")
+        if not os.path.lexists(dll) or (os.path.isfile(dll) and sha256_file(dll) == SDL_WIN_DLL_SHA256):
+            return True
+        try:
+            os.chmod(dll, stat.S_IREAD | stat.S_IWRITE)   # a read-only copy can be removed too
+        except OSError:
+            pass
+        os.remove(dll)
+        log("removed an SDL2.dll beside the game that is not the expected build")
+        return True
     except OSError as e:
-        log("an SDL2.dll beside the game is not the expected build and could not be removed (%s): close the game and "
-            "build again" % e)
+        log("an SDL2.dll beside the game is not the expected build and could not be removed (%s)" % e)
+        return False
 
 
 def install_toolchain(P, log):
@@ -1933,7 +1941,9 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if not disc_path:
         raise Fail("choose your disc image first (Build tab)")
     resolve_bin(disc_path)
-    sdl_dll_check(P, log)   # before the game can load an SDL2.dll that is not the pinned build
+    if not sdl_dll_check(P, log):   # before the game can load an SDL2.dll that is not the pinned build
+        raise Fail("%s is not the expected SDL2 build and could not be removed: delete it (or close the program "
+                   "using it), then play again" % os.path.join(P.game, "SDL2.dll"))
     args = [P.exe, os.path.abspath(game_image(disc_path))] + [f for f, _ in DEBUG_FLAGS if f in C.get("debug_flags", [])] + list(extra)
     flags = NEW_CONSOLE if C.get("debug_console", False) else NO_WINDOW
     if P.home != P.game:

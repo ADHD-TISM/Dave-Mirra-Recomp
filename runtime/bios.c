@@ -319,7 +319,10 @@ static int mc_finish_pending(const char *p) {
     snprintf(nw, sizeof nw, "%s.bak1.new", p); snprintf(a, sizeof a, "%s.bak1", p);
     int s = file_state(nw);
     if (s <= 0) return s == 0;
-    if (!mc_rotate(p) || !file_move(nw, a, 1)) return 0;
+    /* .bak1 already empty: the rotation was done before (only the last move failed), so it is not run again (it would
+       push a backup out for nothing) */
+    int b1 = file_state(a);
+    if (b1 < 0 || (b1 && !mc_rotate(p)) || !file_move(nw, a, 1)) return 0;
     fprintf(stderr, "[card] put the backup waiting in %s in place as %s\n", nw, a);
     return 1;
 }
@@ -363,9 +366,23 @@ static int mc_backup(void) {
         fprintf(stderr, "[card] kept the card as it was in %s%s\n", a, k == 1 ? " (waiting as .bak1.new: a backup file could not be moved)" : "");
         return 1;
     }
+    /* the backups cannot take it (one is held open, an older one still waits): the card as it was gets a file of its
+       own instead, so the save can go ahead and nothing the game was told is saved waits in memory only */
+    char kept[300];
+    for (int i = 1; i < 100; i++) {
+        snprintf(kept, sizeof kept, "%s.kept%d", p, i);
+        int ks = file_state(kept);
+        if (ks < 0) break;
+        if (ks == 0 && file_write_atomic(kept, cur, MC_SIZE)) {
+            mc_backed_up[mc_slot] = 1;
+            fprintf(stderr, "[card] the backups could not be moved; kept the card as it was in %s\n", kept);
+            return 1;
+        }
+        if (ks == 0) break;   /* the write itself failed (a full disk): the save would fail as well */
+    }
     if (!warned[mc_slot]) {
         warned[mc_slot] = 1;
-        fprintf(stderr, "[card] could not keep the card as %s; the save waits and is tried again at the next one\n", a);
+        fprintf(stderr, "[card] could not keep the card as it was anywhere; the save waits and is tried again at the next one\n");
     }
     return 0;
 }
@@ -404,8 +421,14 @@ int host_card_restore(int slot, int k) {
     }
     /* the chosen backup gets a copy of its own first: keeping the current card moves the backups down, and the oldest
        (which may be the chosen one) is dropped; the copy stays until the restore has been written */
-    char hold[300]; snprintf(hold, sizeof hold, "%s.restoring", p);
-    if (!file_write_atomic(hold, want, MC_SIZE)) { fprintf(stderr, "[card] could not copy backup %d aside; nothing restored\n", k); return 0; }
+    char hold[300]; int made = 0;   /* a name of its own: an earlier failed restore's copy may be the only one of its card */
+    for (int i = 1; i < 100 && !made; i++) {
+        snprintf(hold, sizeof hold, "%s.restoring%d", p, i);
+        int hs = file_state(hold);
+        if (hs < 0) break;
+        if (hs == 0) { made = file_write_atomic(hold, want, MC_SIZE); if (!made) break; }
+    }
+    if (!made) { fprintf(stderr, "[card] could not copy backup %d aside; nothing restored\n", k); return 0; }
     if (have) {   /* keep the card being replaced, as a save would (mc_backup), unless it is .bak1 already */
         snprintf(a, sizeof a, "%s.bak1", p);
         static u8 b1[MC_SIZE];
