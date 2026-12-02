@@ -400,6 +400,8 @@ static int mc_read_image(const char *path, u8 *buf) {   /* 1 = a 128 KB card ima
 /* backup k (1..MC_BACKUPS) of card slot (0 or 1): 1 when it is there and is a card image; *when = its time */
 int host_card_backup(int slot, int k, long long *when) {
     static u8 buf[MC_SIZE];
+    /* a backup still waiting in .bak1.new (a rotation that stopped) is put in place first, so the menu lists it */
+    if (k == 1) mc_finish_pending(g_memcard_path[slot & 1]);
     char p[300]; snprintf(p, sizeof p, "%s.bak%d", g_memcard_path[slot & 1], k);
     if (!mc_read_image(p, buf)) return 0;
     struct stat st; *when = stat(p, &st) == 0 ? (long long)st.st_mtime : 0;
@@ -429,10 +431,11 @@ int host_card_restore(int slot, int k) {
         if (hs == 0) { made = file_write_atomic(hold, want, MC_SIZE); if (!made) break; }
     }
     if (!made) { fprintf(stderr, "[card] could not copy backup %d aside; nothing restored\n", k); return 0; }
+    int kept = 2;   /* where the card it replaces is: 2 in .bak1, 1 waiting in .bak1.new (mc_keep) */
     if (have) {   /* keep the card being replaced, as a save would (mc_backup), unless it is .bak1 already */
         snprintf(a, sizeof a, "%s.bak1", p);
         static u8 b1[MC_SIZE];
-        if (!(mc_finish_pending(p) && mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && !mc_keep(p, cur)) {
+        if (!(mc_finish_pending(p) && mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && (kept = mc_keep(p, cur)) == 0) {
             /* the copy stays: a rotation that began may have moved the chosen backup out already */
             fprintf(stderr, "[card] could not keep %s as %s; nothing restored (backup %d is kept as %s)\n", p, a, k, hold);
             return 0;
@@ -444,7 +447,8 @@ int host_card_restore(int slot, int k) {
     }
     remove(hold);
     mc_nosave[slot] = 1;   /* the game's own copy in memory must not be saved over it before it closes */
-    fprintf(stderr, "[card] %s restored from backup %d%s\n", p, k, have ? " (the card it replaced is now .bak1)" : "");
+    fprintf(stderr, "[card] %s restored from backup %d%s\n", p, k, !have ? "" : kept == 2 ? " (the card it replaced is now .bak1)"
+            : " (the card it replaced waits as .bak1.new: a backup file could not be moved; it becomes .bak1 when that one is free)");
     return 1;
 }
 static void mc_save(void) {

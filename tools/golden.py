@@ -147,6 +147,20 @@ def work_text(t):
     return 'per frame %.3f %s (99%%: %.3f)' % (t['p50'], t['unit'], t['p99'])
 
 
+def png_whole(path):
+    """True when the file is a PNG that runs to its end chunk (IEND), not one cut short."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(8)
+            f.seek(0, 2)
+            if f.tell() < 20: return False
+            f.seek(-12, 2)
+            tail = f.read(12)
+        return head == b'\x89PNG\r\n\x1a\n' and tail[4:8] == b'IEND'
+    except OSError:
+        return False
+
+
 def run(exe, cue, name, sc, renderer, window, keep):
     """Run one scenario in an empty folder; copy the frames asked for into keep. -> (exit code, missing frames, times)"""
     work = tempfile.mkdtemp(prefix='golden-')
@@ -216,10 +230,19 @@ def main(argv):
                 code, missing, times = run(exe, cue, name, sc, opts['renderer'], opts['window'], tmp)
                 with open(os.path.join(tmp, 'recorded.json'), 'w') as f:
                     json.dump(dict(scenario=sc, exe=exe, exe_mtime=os.path.getmtime(exe), times=times), f, indent=1)
+                bad = [s for s in sc['shots'] if s not in missing and not png_whole(os.path.join(tmp, 'shot_%05d.png' % s))]
+                missing = missing + bad   # a frame cut short (a full disk) counts as missing
                 ok = code == 0 and not missing
                 put = dest if ok else dest + '.failed'
-                shutil.rmtree(put, ignore_errors=True)
-                os.replace(tmp, put)
+                old = put + '.old'   # the goldens step aside, and are dropped only once the new set is in place
+                shutil.rmtree(old, ignore_errors=True)
+                if os.path.exists(put): os.replace(put, old)
+                try:
+                    os.replace(tmp, put)
+                except OSError:
+                    if os.path.exists(old) and not os.path.exists(put): os.replace(old, put)
+                    raise
+                shutil.rmtree(old, ignore_errors=True)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
             failed += not ok

@@ -196,7 +196,9 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     if (now.wide != s->wide) {   /* a shape typed into the file shows as "custom": it is written back as a:b */
         ws_ratio = s->wide; n++;
         char t[24]; snprintf(t, sizeof t, "%s", menu_value(MI_WIDE, 1));
-        if (!strcmp(t, "custom"))
+        if (!strcmp(t, "custom") && ws_text[0] && ws_text_ratio == ws_ratio)
+            snprintf(t, sizeof t, "%s", ws_text);   /* the shape as it was typed (2001:1001 has no a:b with b <= 1000) */
+        else if (!strcmp(t, "custom"))
             for (int b = 1; b <= 1000; b++) { double a = ws_ratio * b; if (fabs(a - floor(a + 0.5)) < 1e-6) { snprintf(t, sizeof t, "%d:%d", (int)floor(a + 0.5), b); break; } }
         if (strcmp(t, "custom")) config_store("widescreen", t);
     }
@@ -338,6 +340,13 @@ enum { MB_UP = 1 << 4, MB_RIGHT = 1 << 5, MB_DOWN = 1 << 6, MB_LEFT = 1 << 7, MB
        MB_CROSS = 1 << 14, MB_TRIANGLE = 1 << 12, MB_MENU = 1 << 16,
        MB_HELD = 1 << 17 };   /* one of pad_menu's controls is down: no action, but the wait after the menu must see it */
 static int menu_pad_combo;   /* pad_menu is held on player 1's gamepad */
+/* Win32 reads the keypad's Enter as the main one, so "numenter" is Enter there and is filtered like it; SDL tells them
+   apart, so there numenter keeps its binding in the menu (-1 matches no key) */
+#if defined(_WIN32) && !defined(DM_SDL)   /* the test plat_win32.c uses */
+#define MENU_NUMENTER HK_NUMENTER
+#else
+#define MENU_NUMENTER (-1)
+#endif
 static u32 menu_buttons(void) {
     static unsigned probe;
     u16 b = 0; u32 r;
@@ -345,7 +354,7 @@ static u32 menu_buttons(void) {
        an arrow bound to Cross would otherwise both move and select with one press, and the selection may be Exit. */
     for (int i = 0; i < 16; i++) for (int j = 0; j < MAXKEYS && keymap[i][j]; j++) {
         int k = keymap[i][j];
-        if (k == HK_UP || k == HK_DOWN || k == HK_LEFT || k == HK_RIGHT || k == HK_ENTER || k == HK_NUMENTER) continue;   /* numenter: Win32 reads it as Enter */
+        if (k == HK_UP || k == HK_DOWN || k == HK_LEFT || k == HK_RIGHT || k == HK_ENTER || k == MENU_NUMENTER) continue;
         if (key(k)) { b |= (u16)(1 << i); break; }
     }
     mouse_input(&b);
@@ -384,7 +393,7 @@ static u32 menu_arrow_keys(void) {
         int on = hk[i - 4] != key_menu && key(hk[i - 4]);   /* key_menu may be an arrow (key_parse) */
         for (int j = 0; !on && j < MAXKEYS && keymap[i][j]; j++) {
             int k = keymap[i][j];   /* the arrows mean only their own direction here, as in menu_buttons */
-            on = k != key_menu && k != HK_ESCAPE && k != HK_UP && k != HK_DOWN && k != HK_LEFT && k != HK_RIGHT && k != HK_ENTER && k != HK_NUMENTER && key(k);
+            on = k != key_menu && k != HK_ESCAPE && k != HK_UP && k != HK_DOWN && k != HK_LEFT && k != HK_RIGHT && k != HK_ENTER && k != MENU_NUMENTER && key(k);
         }
         if (on) r |= 1u << i;
     }

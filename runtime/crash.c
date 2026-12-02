@@ -336,12 +336,14 @@ int crash_open_folder(void) {
     /* two forks: the middle one ends at once and is waited for here, so xdg-open is never left as a zombie of the game */
     pid_t p = fork();
     if (p == 0) {
-        if (fork() == 0) { execlp("xdg-open", "xdg-open", ".", (char *)NULL); _exit(127); }
-        _exit(0);
+        pid_t q = fork();
+        if (q == 0) { execlp("xdg-open", "xdg-open", ".", (char *)NULL); _exit(127); }
+        _exit(q > 0 ? 0 : 1);   /* 1: the opener could not be started */
     }
     if (p < 0) return 0;
-    int st; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
-    return 1;
+    int st, r;
+    while ((r = waitpid(p, &st, 0)) < 0 && errno == EINTR) {}
+    return r == p && WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
 static void on_signal(int sig, siginfo_t *si, void *uc) {

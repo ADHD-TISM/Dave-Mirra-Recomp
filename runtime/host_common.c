@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <errno.h>
+#include <sys/stat.h>   /* config_backup */
 #include <math.h>
 #include "hw.h"
 #include "host.h"
@@ -84,6 +85,7 @@ int g_upscale, g_fsr_sharp = 80;                          /* upscale: 0 = plain,
 static int win_w = 960, win_h = 720;                      /* window_size */
 extern int g_ws_kq; extern unsigned g_gte_rtp;
 static double ws_ratio;   /* widescreen: 0 = off, else the width/height of the picture */
+static char ws_text[24]; static double ws_text_ratio;   /* the last a:b read for widescreen, and its ratio */
 static int ws_on;        /* the current frames are 3D, so the wide shape applies */
 static int fs_w, fs_h;                                    /* fullscreen_size; 0 = the desktop's own resolution */
 extern int g_cpu_assist;
@@ -177,7 +179,10 @@ int host_set_option(const char *name, const char *val) {
     if (!_stricmp(name, "widescreen")) {
         int a, b;
         if (!_stricmp(val, "off")) ws_ratio = 0;
-        else if (sscanf(val, "%d:%d", &a, &b) == 2 && a > 0 && b > 0 && a * 3 > b * 4 && a < b * 6) ws_ratio = (double)a / b;
+        else if (sscanf(val, "%d:%d", &a, &b) == 2 && a > 0 && b > 0 && a * 3 > b * 4 && a < b * 6) {
+            ws_ratio = ws_text_ratio = (double)a / b;   /* the text as given, for the menu to write back (host_menu.h menu_put) */
+            snprintf(ws_text, sizeof ws_text, "%d:%d", a, b);
+        }
         else return 0;
         return 1;
     }
@@ -247,16 +252,20 @@ static void config_store(const char *name, const char *val);   /* host_menu.h: r
 /* Copy the file to <path>.v<N>.bak before a migration changes it. An existing backup is kept (it is the older one).
    Returns 0 when no backup could be made: then the file is not migrated this time. */
 static int config_backup(const char *path, int ver) {
-    char bak[540]; snprintf(bak, sizeof bak, "%s.v%d.bak", path, ver);
-    FILE *t = fopen(bak, "rb"); if (t) { fclose(t); return 1; }
+    char bak[540], tmp[560]; snprintf(bak, sizeof bak, "%s.v%d.bak", path, ver); snprintf(tmp, sizeof tmp, "%s.tmp", bak);
+    struct stat st;
+    if (stat(bak, &st) == 0) return (st.st_mode & S_IFMT) == S_IFREG;   /* the older backup is kept; a folder there is none */
     FILE *in = fopen(path, "rb"); if (!in) return 0;
-    FILE *out = fopen(bak, "wb"); if (!out) { fclose(in); return 0; }
+    FILE *out = fopen(tmp, "wb"); if (!out) { fclose(in); return 0; }
     char buf[4096]; size_t n; int ok = 1;
     while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
     if (ferror(in)) ok = 0;
     fclose(in);
     if (fclose(out) != 0) ok = 0;
-    if (!ok) remove(bak);
+    /* written whole under another name first: a run stopped half way leaves no partial .bak that a later run would take
+       as the backup. rename does not replace a file on Windows; none is there (checked above). */
+    if (ok && rename(tmp, bak) != 0) ok = 0;
+    if (!ok) remove(tmp);
     return ok;
 }
 /* Bring a file from version ver up to CONFIG_VERSION, one step at a time. Each step changes lines with config_store
