@@ -507,8 +507,8 @@ static void menu_run(unsigned frame, const char *test) {
     if (!test && g_tap_hold) { early = menu_arrow_keys(); g_tap_hold = 0; early &= ~menu_arrow_keys(); g_tap_hold = 1; }
     /* a pointer resting on a row does not take the choice: only one that moved since the last turn does. -2: a scripted
        run's first turn counts as a move, as before */
-    int prev_mouse = mouse_held, last_mx = -2, last_my = -2;
-    if (!test) menu_row_at_pointer(page, &last_mx, &last_my);
+    int prev_mouse = mouse_held, last_mx = -2, last_my = -2, last_row = -1;
+    if (!test) last_row = menu_row_at_pointer(page, &last_mx, &last_my);
     int last_cw = 0, last_ch = 0, last_aspect = g_aspect;
     if (!test) plat_client_size(&last_cw, &last_ch);
     for (;;) {
@@ -541,9 +541,11 @@ static void menu_run(unsigned frame, const char *test) {
             int cw, ch; plat_client_size(&cw, &ch);
             /* nor is a list scrolling under it (Down on the Controls page): only a pointer that moved chooses, from the
                same reading the row came from */
+            /* and only onto another row: a nudge inside the row it rests on (Exit, say) must not undo a keyboard choice.
+               After a scroll the row under it is another one even where the pointer has not left its screen line */
             int moved = mx >= 0 && (mx != last_mx || my != last_my);
-            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && moved) sel = row;
-            last_mx = mx; last_my = my; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
+            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && moved && row != last_row) sel = row;
+            last_mx = mx; last_my = my; last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {
                 if (row >= 0 && (menu_ini[row] || MI_IS_CTL(row))) { sel = row; hit |= MB_LEFT; }
@@ -567,7 +569,7 @@ static void menu_run(unsigned frame, const char *test) {
             sel = back ? menu_pages[page].from : menu_pages[turn].item[0];
             page = turn; menu_top = 0;
             menu_note[0] = 0; menu_card_armed = 0;
-            if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* the pointer resting where it was does not choose on the new page */
+            if (!test) last_row = menu_row_at_pointer(page, &last_mx, &last_my);   /* the pointer resting where it was does not choose on the new page */
             if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
             continue;
         }
@@ -626,14 +628,14 @@ static void menu_run(unsigned frame, const char *test) {
                 else if (sel == MI_REVERT) snprintf(menu_note, sizeof menu_note, "%d setting%s set back to when the menu opened.", n, pl);
                 else snprintf(menu_note, sizeof menu_note, "%d setting%s reset. Undo changes brings them back.", n, pl);
                 if (test) fprintf(stderr, "[menu] %s\n", menu_note);
-                if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* Fullscreen may have moved the window */
+                if (!test) last_row = menu_row_at_pointer(page, &last_mx, &last_my);   /* Fullscreen may have moved the window */
             }
             dir = 1;
         }
         if (dir && menu_ini[sel]) {
             menu_note[0] = 0;
             menu_change(sel, dir); config_store(menu_ini[sel], menu_value(sel, 1));   /* saved at once */
-            if (!test) menu_row_at_pointer(page, &last_mx, &last_my);   /* the change may have moved the window (above) */
+            if (!test) last_row = menu_row_at_pointer(page, &last_mx, &last_my);   /* the change may have moved the window (above) */
         }
         if (page == 0 && (hit & (MB_TRIANGLE | MB_SELECT))) break;
         if (!test) { menu_draw(page, sel); menu_show(); plat_sleep_ms(16); }
