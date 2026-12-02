@@ -86,7 +86,8 @@ has More... and Exit game. More... opens a second page (Triangle or Back returns
 settings back to what they were when the menu was opened; Reset to defaults gives them the values of a new settings file (Undo
 changes brings them back while the menu is still open). Other settings in the file are not touched. Card backup restores
 one of the card backups (below): Left / Right pick card 1 or 2 and backup #1 to #3 (the line under the menu names the
-file and when it was saved), Cross asks, and Cross again restores it and closes the game, because the game keeps the
+file and when it was saved), Cross asks, and Cross again (at least 1 second later; a quicker one, such as the second
+click of a double click, only asks again) restores it and closes the game, because the game keeps the
 card in memory and would save over it; the next start loads the restored card. The card it replaces becomes `.bak1`,
 so a restore can be undone the same way. Controls opens a third page with each console button's first key and gamepad
 control (the line under the menu lists all its keys). Cross on a button, then a key, gives it that key alone (Delete: no
@@ -191,8 +192,8 @@ anywhere else is not used. The launcher downloads SDL's own 2.30.9 build from
 github.com/libsdl-org/SDL (checksum pinned, about 0.6 MB) only during setup, when
 you accept the downloads, and puts it beside the game after each build, with
 `README-SDL.txt`, which SDL asks to go with it (zlib licence). A build never
-downloads: without the downloaded copy it finishes without SDL, and the log says
-so. An `SDL2.dll` beside the game that is not that build is removed before the
+downloads: without the downloaded copy it puts none there (a pinned copy already
+beside the game stays), and the log says so. An `SDL2.dll` beside the game that is not that build is removed before the
 game starts; if it cannot be removed, the game is not started. The log then says `[pad] SDL2 loaded`, and `[pad] found
 ...` for each such pad. An XInput pad keeps its player number; SDL pads take the
 players that are left, in the order they were plugged in. Xbox pads are always

@@ -11,6 +11,7 @@ import os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEAD = """#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 #include <windows.h>
@@ -24,7 +25,10 @@ static int is(const char *p, int i) {   /* the file holds card i */
     static u8 buf[MC_SIZE]; FILE *f = fopen(p, "rb"); if (!f) return 0;
     size_t n = fread(buf, 1, MC_SIZE, f); fclose(f); return n == MC_SIZE && !memcmp(buf, img[i], MC_SIZE);
 }
-static void put(const char *p, int i) { FILE *f = fopen(p, "wb"); fwrite(img[i], 1, MC_SIZE, f); fclose(f); }
+static void put(const char *p, int i) {   /* a test file that cannot be made stops the test: its checks would mislead */
+    FILE *f = fopen(p, "wb");
+    if (!f || fwrite(img[i], 1, MC_SIZE, f) != MC_SIZE || fclose(f)) { printf("FAIL could not write %s\n", p); exit(2); }
+}
 static HANDLE hold(const char *p) { return CreateFileA(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL); }
 static int fails;
 static void check(const char *what, int ok) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); fails += !ok; }

@@ -149,9 +149,10 @@ int plat_pad(int n, HostPad *p) {
     if (n < 0 || n > 1) return 0;
     /* a player on an SDL pad asks XInput only once a second: an empty XInput slot is slow to ask (host_common.c) */
     static unsigned xi_wait[2]; static int on_sdl[2];
-    if (on_sdl[n] && xi_wait[n]++ % 60) xi_connected[n] = 0;
-    else xi_connected[n] = xinput_get && xinput_get((DWORD)n, &s) == 0;
+    int asked = !(on_sdl[n] && xi_wait[n]++ % 60);
+    xi_connected[n] = asked && xinput_get && xinput_get((DWORD)n, &s) == 0;
     on_sdl[n] = 0;
+xinput:
     if (xi_connected[n]) {
         sdl_player[n] = -1;
         p->buttons = s.pad.buttons; p->lt = s.pad.lt; p->rt = s.pad.rt;
@@ -159,15 +160,18 @@ int plat_pad(int n, HostPad *p) {
         return 1;
     }
     sdl_player[n] = -1;
-    if (!sdl_on) return 0;
-    sdl_scan();
-    /* players without an XInput pad take the SDL pads in the order found: player 2 skips the one player 1 has */
-    int skip = n == 1 && !xi_connected[0] ? 1 : 0;
-    for (int k = 0; k < 2; k++) {
-        if (!sdl_pads[k]) continue;
-        if (skip) { skip--; continue; }
-        if (sdl_read(k, p)) { sdl_player[n] = k; on_sdl[n] = 1; return 1; }
+    if (sdl_on) {
+        sdl_scan();
+        /* players without an XInput pad take the SDL pads in the order found: player 2 skips the one player 1 has */
+        int skip = n == 1 && !xi_connected[0] ? 1 : 0;
+        for (int k = 0; k < 2; k++) {
+            if (!sdl_pads[k]) continue;
+            if (skip) { skip--; continue; }
+            if (sdl_read(k, p)) { sdl_player[n] = k; on_sdl[n] = 1; return 1; }
+        }
     }
+    /* the SDL pad went while XInput was not asked this turn: ask it now, so a pad that came there is not missed */
+    if (!asked) { asked = 1; xi_connected[n] = xinput_get && xinput_get((DWORD)n, &s) == 0; goto xinput; }
     return 0;
 }
 void plat_pad_rumble(int n, uint16_t large, uint16_t small) {
