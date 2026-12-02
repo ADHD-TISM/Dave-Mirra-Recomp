@@ -624,6 +624,12 @@ def sdl_and_settings():
         dml.place_sdl_win(P, said.append)
         check("a damaged SDL2.dll in tools is not put beside the game", not fetched and not os.path.exists(os.path.join(P.game, "SDL2.dll"))
               and not dml.sdl_win_ok(P), repr(said))
+        # an SDL2.dll beside the game that is not the pinned build is taken away before the game can load it
+        open(os.path.join(P.game, "SDL2.dll"), "wb").write(b"a foreign dll")
+        said.clear()
+        dml.sdl_dll_check(P, said.append)
+        check("a foreign SDL2.dll beside the game is removed", not os.path.exists(os.path.join(P.game, "SDL2.dll"))
+              and any("not the expected build" in s for s in said), repr(said))
     finally:
         dml.fetch, dml.WINDOWS = real_fetch, real_win
     ok = [v for v in ("0", "7", "30", "40", "50") if dml.valid_setting("stick_deadzone", v)]

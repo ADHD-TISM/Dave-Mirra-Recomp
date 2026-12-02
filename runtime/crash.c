@@ -225,7 +225,7 @@ static DWORD WINAPI crash_worker(LPVOID unused) {
         snprintf(what + n, sizeof what - n, ", %s address %p", er->ExceptionInformation[0] == 1 ? "writing" : er->ExceptionInformation[0] == 8 ? "running" : "reading",
                  (void *)er->ExceptionInformation[1]);
     }
-    int have_dir = crash_name(make_dir);
+    int have_dir = crash_name(make_dir), saved = 0;
     if (have_dir) {   /* the report folder first: it is what is kept; no stdio stream the crashed thread may hold */
         write_dump();
         char path[600]; snprintf(path, sizeof path, "%s\\crash.txt", crash_dir);
@@ -237,7 +237,8 @@ static DWORD WINAPI crash_worker(LPVOID unused) {
             fprintf(o, "host rsp: %p, thread %lu\n", (void *)crash_ep->ContextRecord->Rsp, (unsigned long)crash_tid);
 #endif
             host_crash_report(o);
-            fclose(o);
+            saved = !ferror(o);
+            if (fclose(o)) saved = 0;
         }
         crash_copy("dmrecomp.ini", "dmrecomp.ini");
         crash_copy("last-run.log", "last-run.log");
@@ -245,17 +246,17 @@ static DWORD WINAPI crash_worker(LPVOID unused) {
     SetEvent(crash_files_done);
     if (!crash_quiet) {
         char full[MAX_PATH] = "";
-        if (have_dir && !GetFullPathNameA(crash_dir, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", crash_dir);
+        if (saved && !GetFullPathNameA(crash_dir, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", crash_dir);
         EnumWindows(hide_own, (LPARAM)GetCurrentProcessId());   /* a fullscreen game window must not cover the box */
         char msg[1024];
-        if (have_dir) {
+        if (saved) {
             snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nA report was saved in:\n%s\n\n"
                      "Please send that folder along with a bug report.\n\nOpen the folder now?", what, full);
             if (MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_YESNO | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
                 ShellExecuteA(NULL, "open", full, NULL, NULL, SW_SHOWNORMAL);
         } else {
             snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nNo report could be saved "
-                     "(a folder could not be made in the game's folder).", what);
+                     "(it could not be written in the game's folder).", what);
             MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_OK | MB_TOPMOST | MB_SETFOREGROUND);
         }
     }
@@ -279,9 +280,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     HANDLE t = CreateThread(NULL, 1 << 20, crash_worker, NULL, 0, NULL);
     if (t) {
         /* bounded waits, so a hung write never keeps a crashed game alive; only the dialog waits for the player */
-        if (crash_files_done) WaitForSingleObject(crash_files_done, 30000);
-        if (crash_dialog_done) WaitForSingleObject(crash_dialog_done, crash_quiet ? 0 : INFINITE);
-        WaitForSingleObject(t, 2000);   /* the log line, if stderr is free */
+        /* the dialog's unbounded wait only once the files are done: a worker stuck before that never gets to it */
+        if (crash_files_done && crash_dialog_done && WaitForSingleObject(crash_files_done, 30000) == WAIT_OBJECT_0) {
+            WaitForSingleObject(crash_dialog_done, crash_quiet ? 0 : INFINITE);
+            WaitForSingleObject(t, 2000);   /* the log line, if stderr is free */
+        }
         CloseHandle(t);
     }
     TerminateProcess(GetCurrentProcess(), 1);

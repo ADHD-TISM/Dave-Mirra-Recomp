@@ -560,19 +560,38 @@ def place_sdl_win(P, log):
     SDL2 in tools/ it says so, and the game reads XInput pads only."""
     if not WINDOWS:
         return
-    if not sdl_win_ok(P):
+    if sdl_win_ok(P):
+        for f in SDL_WIN_FILES:
+            src, dst = os.path.join(P.sdl_win, f), os.path.join(P.game, f)
+            try:
+                if not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
+                    shutil.copyfile(src, dst + ".new")
+                    os.replace(dst + ".new", dst)
+            except OSError as e:   # SDL2.dll in use by a running game: checked below
+                log("could not place %s beside the game (%s)" % (f, e))
+            try:
+                os.remove(dst + ".new")
+            except OSError:
+                pass
+    else:
         log("SDL2 is not downloaded (Download, or prepare with --accept-downloads, fetches it): PlayStation and other "
             "non-Xbox gamepads will not work; Xbox pads and the keyboard do")
+    sdl_dll_check(P, log)
+
+
+def sdl_dll_check(P, log):
+    """Windows: the game loads the SDL2.dll beside it. One that is not the pinned build (an older release, a damaged or
+    foreign file) is taken away, so the game reads XInput pads only instead of loading it. At every build and start."""
+    if not WINDOWS:
         return
-    for f in SDL_WIN_FILES:
-        out = f
-        src, dst = os.path.join(P.sdl_win, f), os.path.join(P.game, out)
-        try:
-            if not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
-                shutil.copyfile(src, dst + ".new")
-                os.replace(dst + ".new", dst)
-        except OSError as e:   # SDL2.dll in use by a running game: the copy there is the same release anyway
-            log("could not place %s beside the game (%s)" % (out, e))
+    dll = os.path.join(P.game, "SDL2.dll")
+    try:
+        if os.path.isfile(dll) and sha256_file(dll) != SDL_WIN_DLL_SHA256:
+            os.remove(dll)
+            log("removed an SDL2.dll beside the game that is not the expected build")
+    except OSError as e:
+        log("an SDL2.dll beside the game is not the expected build and could not be removed (%s): close the game and "
+            "build again" % e)
 
 
 def install_toolchain(P, log):
@@ -1914,6 +1933,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     if not disc_path:
         raise Fail("choose your disc image first (Build tab)")
     resolve_bin(disc_path)
+    sdl_dll_check(P, log)   # before the game can load an SDL2.dll that is not the pinned build
     args = [P.exe, os.path.abspath(game_image(disc_path))] + [f for f, _ in DEBUG_FLAGS if f in C.get("debug_flags", [])] + list(extra)
     flags = NEW_CONSOLE if C.get("debug_console", False) else NO_WINDOW
     if P.home != P.game:

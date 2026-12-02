@@ -382,8 +382,10 @@ static u32 menu_arrow_keys(void) {
     u32 r = 0;
     for (int i = 4; i < 8; i++) {
         int on = hk[i - 4] != key_menu && key(hk[i - 4]);   /* key_menu may be an arrow (key_parse) */
-        for (int j = 0; !on && j < MAXKEYS && keymap[i][j]; j++)
-            on = keymap[i][j] != key_menu && keymap[i][j] != HK_ESCAPE && key(keymap[i][j]);
+        for (int j = 0; !on && j < MAXKEYS && keymap[i][j]; j++) {
+            int k = keymap[i][j];   /* the arrows mean only their own direction here, as in menu_buttons */
+            on = k != key_menu && k != HK_ESCAPE && k != HK_UP && k != HK_DOWN && k != HK_LEFT && k != HK_RIGHT && key(k);
+        }
         if (on) r |= 1u << i;
     }
     return r;

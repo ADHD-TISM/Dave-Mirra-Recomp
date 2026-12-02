@@ -295,45 +295,79 @@ static int file_write_atomic(const char *path, const void *data, size_t n) {
    A card that matches .bak1 already is not backed up again, so runs that write the same data do not push out older backups. */
 #define MC_BACKUPS 3
 #include <sys/stat.h>
-static int file_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
-/* Keep `cur` (the card file `p` as it is now) as p.bak1, the older ones moving down (.bak1 -> .bak2 -> .bak3; the oldest
-   is dropped). Safe at every step: the new backup is written to p.bak1.new first, each move happens only when the one
-   below it succeeded, and a failure stops the rotation with every earlier card still in a file. 1 when kept. */
-static int mc_keep(const char *p, const u8 *cur) {
-    char nw[300], a[300], b[300];
-    snprintf(nw, sizeof nw, "%s.bak1.new", p);
-    if (!file_write_atomic(nw, cur, MC_SIZE)) return 0;
-    for (int k = MC_BACKUPS; k > 1; k--) {   /* .bak2 -> .bak3, then .bak1 -> .bak2; a missing one is skipped */
+/* 1 = there, 0 = no such file, -1 = the lookup failed (never taken as "not there": that could replace a file unseen) */
+static int file_state(const char *p) {
+    struct stat st;
+    if (stat(p, &st) == 0) return 1;
+    return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+}
+/* .bak2 -> .bak3, then .bak1 -> .bak2 (the oldest is dropped); a missing one is skipped. Each move only when the one
+   below it worked: a failure (a backup open in another program) stops with every card still in a file. */
+static int mc_rotate(const char *p) {
+    char a[300], b[300];
+    for (int k = MC_BACKUPS; k > 1; k--) {
         snprintf(a, sizeof a, "%s.bak%d", p, k - 1); snprintf(b, sizeof b, "%s.bak%d", p, k);
-        if (file_exists(a) && !file_move(a, b, 1)) { remove(nw); return 0; }   /* e.g. a backup open in another program */
+        int s = file_state(a);
+        if (s < 0 || (s && !file_move(a, b, 1))) return 0;
     }
-    snprintf(a, sizeof a, "%s.bak1", p);
-    if (!file_move(nw, a, 1)) return 0;   /* the card stays in .bak1.new, the older ones in .bak2/.bak3 */
     return 1;
 }
+/* A backup waiting in p.bak1.new (an earlier rotation stopped half way): finish putting it in place. 1 when there is
+   none (any more). The waiting card is never written over: it may be the only copy of the card as it was. */
+static int mc_finish_pending(const char *p) {
+    char nw[300], a[300];
+    snprintf(nw, sizeof nw, "%s.bak1.new", p); snprintf(a, sizeof a, "%s.bak1", p);
+    int s = file_state(nw);
+    if (s <= 0) return s == 0;
+    if (!mc_rotate(p) || !file_move(nw, a, 1)) return 0;
+    fprintf(stderr, "[card] put the backup waiting in %s in place as %s\n", nw, a);
+    return 1;
+}
+/* Keep `cur` (the card file `p` as it is now) as p.bak1, the older ones moving down. Returns 2 when it is in .bak1,
+   1 when it is safe on disk but still waits in .bak1.new (the rotation stopped: the next call finishes it), 0 when it
+   could not be kept at all. */
+static int mc_keep(const char *p, const u8 *cur) {
+    char nw[300], a[300];
+    snprintf(nw, sizeof nw, "%s.bak1.new", p); snprintf(a, sizeof a, "%s.bak1", p);
+    if (!mc_finish_pending(p)) return 0;   /* an older waiting backup first: this card must not take its place */
+    if (!file_write_atomic(nw, cur, MC_SIZE)) return 0;
+    if (!mc_rotate(p) || !file_move(nw, a, 1)) return 1;
+    return 2;
+}
 static int mc_backed_up[2];
-static void mc_backup(void) {
-    if (mc_backed_up[mc_slot]) return;
+/* Before the first save of a run: 1 when the card as it was is safe on disk (or there was none), 0 when it is not (the
+   save then waits: writing over a card that could not be kept first could lose it). */
+static int mc_backup(void) {
+    if (mc_backed_up[mc_slot]) return 1;
     const char *p = g_memcard_path[mc_slot];
     static u8 cur[MC_SIZE], old[MC_SIZE];
-    FILE *f = fopen(p, "rb");
-    if (!f) { mc_backed_up[mc_slot] = 1; return; }   /* a new card: nothing to keep */
-    size_t n = fread(cur, 1, MC_SIZE, f); fclose(f);
-    if (n != MC_SIZE) { mc_backed_up[mc_slot] = 1; return; }
+    static int warned[2];
+    int s = file_state(p);
+    if (s == 0) { mc_backed_up[mc_slot] = 1; return 1; }   /* a new card: nothing to keep */
+    FILE *f = s > 0 ? fopen(p, "rb") : NULL;
+    size_t n = f ? fread(cur, 1, MC_SIZE, f) : 0;
+    if (f) fclose(f);
+    if (n != MC_SIZE) {
+        if (!warned[mc_slot]) { warned[mc_slot] = 1; fprintf(stderr, "[card] cannot read %s to keep it first; the save waits\n", p); }
+        return 0;
+    }
     char a[300];
     snprintf(a, sizeof a, "%s.bak1", p);
-    if ((f = fopen(a, "rb"))) {
+    if (mc_finish_pending(p) && (f = fopen(a, "rb"))) {
         size_t m = fread(old, 1, MC_SIZE, f); fclose(f);
-        if (m == MC_SIZE && memcmp(cur, old, MC_SIZE) == 0) { mc_backed_up[mc_slot] = 1; return; }
+        if (m == MC_SIZE && memcmp(cur, old, MC_SIZE) == 0) { mc_backed_up[mc_slot] = 1; return 1; }
     }
-    static int warned[2];
-    if (mc_keep(p, cur)) {   /* done for this run only once it worked: a failed backup is tried again at the next save */
+    int k = mc_keep(p, cur);
+    if (k) {   /* safe on disk: the save can go ahead (a backup still waiting is put in place at the next run's save) */
         mc_backed_up[mc_slot] = 1;
-        fprintf(stderr, "[card] kept the card as it was in %s\n", a);
-    } else if (!warned[mc_slot]) {
-        warned[mc_slot] = 1;
-        fprintf(stderr, "[card] could not keep the card as %s; saving goes ahead, the backup is tried again at the next save\n", a);
+        fprintf(stderr, "[card] kept the card as it was in %s%s\n", a, k == 1 ? " (waiting as .bak1.new: a backup file could not be moved)" : "");
+        return 1;
     }
+    if (!warned[mc_slot]) {
+        warned[mc_slot] = 1;
+        fprintf(stderr, "[card] could not keep the card as %s; the save waits and is tried again at the next one\n", a);
+    }
+    return 0;
 }
 static int mc_nosave[2];   /* set when an unrecognised card file could not be moved aside */
 
@@ -361,22 +395,31 @@ int host_card_restore(int slot, int k) {
     const char *p = g_memcard_path[slot];
     char a[300]; snprintf(a, sizeof a, "%s.bak%d", p, k);
     if (!mc_read_image(a, want)) { fprintf(stderr, "[card] %s is not a card image; nothing restored\n", a); return 0; }
-    /* the card there now: missing is fine; one that is there but cannot be read, or is not a card image, is never
-       replaced (it could not be kept first) */
-    int have = file_exists(p);
-    if (have && !mc_read_image(p, cur)) {
+    /* the card there now: missing is fine; one that is there but cannot be read, or is not a card image, or a lookup
+       that failed, is never replaced (it could not be kept first) */
+    int have = file_state(p);
+    if (have < 0 || (have && !mc_read_image(p, cur))) {
         fprintf(stderr, "[card] %s cannot be read as a card image, so it cannot be kept first; nothing restored\n", p);
         return 0;
     }
+    /* the chosen backup gets a copy of its own first: keeping the current card moves the backups down, and the oldest
+       (which may be the chosen one) is dropped; the copy stays until the restore has been written */
+    char hold[300]; snprintf(hold, sizeof hold, "%s.restoring", p);
+    if (!file_write_atomic(hold, want, MC_SIZE)) { fprintf(stderr, "[card] could not copy backup %d aside; nothing restored\n", k); return 0; }
     if (have) {   /* keep the card being replaced, as a save would (mc_backup), unless it is .bak1 already */
         snprintf(a, sizeof a, "%s.bak1", p);
         static u8 b1[MC_SIZE];
-        if (!(mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && !mc_keep(p, cur)) {
+        if (!(mc_finish_pending(p) && mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && !mc_keep(p, cur)) {
+            remove(hold);
             fprintf(stderr, "[card] could not keep %s as %s; nothing restored\n", p, a);
             return 0;
         }
     }
-    if (!file_write_atomic(p, want, MC_SIZE)) { fprintf(stderr, "[card] could not write %s; nothing restored\n", p); return 0; }
+    if (!file_write_atomic(p, want, MC_SIZE)) {
+        fprintf(stderr, "[card] could not write %s; nothing restored (backup %d is kept as %s)\n", p, k, hold);
+        return 0;
+    }
+    remove(hold);
     mc_nosave[slot] = 1;   /* the game's own copy in memory must not be saved over it before it closes */
     fprintf(stderr, "[card] %s restored from backup %d%s\n", p, k, have ? " (the card it replaced is now .bak1)" : "");
     return 1;
@@ -384,7 +427,7 @@ int host_card_restore(int slot, int k) {
 static void mc_save(void) {
     if (mc_nosave[mc_slot]) return;
     static int warned[2];
-    mc_backup();
+    if (!mc_backup()) return;   /* the card as it was is not safe yet: not written over (said once by mc_backup) */
     if (!file_write_atomic(g_memcard_path[mc_slot], mc, MC_SIZE) && !warned[mc_slot]) {
         warned[mc_slot] = 1; fprintf(stderr, "[card] cannot write %s: saves will not persist\n", g_memcard_path[mc_slot]);
     }

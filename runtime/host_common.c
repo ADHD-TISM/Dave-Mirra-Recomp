@@ -411,14 +411,17 @@ void host_load_config(const char *path) {
             else if (host_set_option(name, val)) {
                 /* a later line for the same setting is the one used: an earlier out-of-range one needs no writing back */
                 for (int i = 0; i < nfix; i++)
-                    if (!_stricmp(fix[i].name, name)) { fix[i] = fix[--nfix]; i--; }
+                    if (!_stricmp(fix[i].name, name)) { memmove(&fix[i], &fix[i + 1], (size_t)(nfix - i - 1) * sizeof fix[0]); nfix--; i--; }
                 continue;
             }
             else if (config_clamp(name, val, fixed, sizeof fixed) && host_set_option(name, fixed)) {
                 fprintf(stderr, "%s line %d: %s = %s is out of range; using %s\n", path, n, name, val, fixed);
-                if (nfix < 16 && strlen(name) < sizeof fix[0].name) {
-                    snprintf(fix[nfix].name, sizeof fix[0].name, "%s", name);
-                    snprintf(fix[nfix].val, sizeof fix[0].val, "%s", fixed); nfix++;
+                int i = 0;   /* one write-back per setting: the last line's value, as the game uses it */
+                while (i < nfix && _stricmp(fix[i].name, name)) i++;
+                if (i < nfix || (nfix < 16 && strlen(name) < sizeof fix[0].name)) {
+                    snprintf(fix[i].name, sizeof fix[0].name, "%s", name);
+                    snprintf(fix[i].val, sizeof fix[0].val, "%s", fixed);
+                    if (i == nfix) nfix++;
                 }
                 continue;
             }
