@@ -433,22 +433,27 @@ static int menu_wait_key(int page, int sel, const char **test) {
     }
     return 0;
 }
+/* a and k are the same key on this front end: on Win32 Enter and numenter are one (MENU_NUMENTER) */
+static int menu_same_key(int a, int k) {
+    if (a == k) return 1;
+    return MENU_NUMENTER > 0 && ((a == HK_ENTER && k == MENU_NUMENTER) || (a == MENU_NUMENTER && k == HK_ENTER));
+}
 /* give console button `bit` key k (or none, k = -1); a note says what happened */
 static void menu_set_key(int bit, int k, const char *label) {
     if (!k) { snprintf(menu_note, sizeof menu_note, "%s: not changed.", label); return; }
     if (k > 0) {   /* keys the game keeps for itself */
         static const char *const hot[6] = { "fullscreen", "resolution", "filter", "aspect", "FSR", "widescreen" };
-        for (int i = 0; i < 6; i++) if (hotkeys[i] == k) {
+        for (int i = 0; i < 6; i++) if (menu_same_key(hotkeys[i], k)) {
             snprintf(menu_note, sizeof menu_note, "%s is the %s key: not changed.", key_label(k), hot[i]); return;
         }
-        if (k == key_turbo) { snprintf(menu_note, sizeof menu_note, "%s is the fast-forward key: not changed.", key_label(k)); return; }
+        if (menu_same_key(key_turbo, k)) { snprintf(menu_note, sizeof menu_note, "%s is the fast-forward key: not changed.", key_label(k)); return; }
     }
     const char *from = NULL;
     if (k > 0)   /* one key, one button: it leaves the button that had it */
         for (int b = 0; b < 16; b++) {
             if (b == bit) continue;
             int had = 0, o = 0;
-            for (int j = 0; j < MAXKEYS; j++) { if (keymap[b][j] == k) had = 1; else keymap[b][o++] = keymap[b][j]; }
+            for (int j = 0; j < MAXKEYS; j++) { if (keymap[b][j] && menu_same_key(keymap[b][j], k)) had = 1; else keymap[b][o++] = keymap[b][j]; }
             while (o < MAXKEYS) keymap[b][o++] = 0;
             if (had) {
                 menu_store_keys(b);
@@ -497,6 +502,8 @@ static void menu_run(unsigned frame, const char *test) {
     u32 early = 0;
     if (!test && g_tap_hold) { early = menu_arrow_keys(); g_tap_hold = 0; early &= ~menu_arrow_keys(); g_tap_hold = 1; }
     int prev_mouse = mouse_held, last_row = test ? -1 : menu_row_at_pointer(page);   /* a pointer resting on a row does not take the choice */
+    int last_mx = -2, last_my = -2;   /* the pointer last turn (-2: none yet, so a scripted run's first turn counts as a move) */
+    if (!test && !plat_mouse_pos(&last_mx, &last_my)) last_mx = last_my = -1;
     int last_cw = 0, last_ch = 0, last_aspect = g_aspect;
     if (!test) plat_client_size(&last_cw, &last_ch);
     for (;;) {
@@ -527,7 +534,11 @@ static void menu_run(unsigned frame, const char *test) {
             /* The picture moving under a pointer that stays put is not a choice: a change of Fullscreen or Aspect
                resizes or re-centres it, and the window may take a few turns to get its new size. */
             int cw, ch; plat_client_size(&cw, &ch);
-            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && row != last_row) sel = row;
+            /* nor is a list scrolling under it (Down on the Controls page): only a pointer that moved chooses */
+            int mx, my, moved;
+            if (!plat_mouse_pos(&mx, &my)) mx = my = -1;
+            moved = mx != last_mx || my != last_my; last_mx = mx; last_my = my;
+            if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && row != last_row && moved) sel = row;
             last_row = row; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {

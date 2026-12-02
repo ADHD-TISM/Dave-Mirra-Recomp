@@ -8,7 +8,9 @@ usage: python tools/golden.py record|check [options] <absolute path to image.cue
   check           run every scenario and compare its frames with the goldens; exit code 1 if any differ
 Options:
   --exe FILE      the game to run (default: build/dmrecomp.exe, or build/dmrecomp elsewhere)
-  --renderer R    gl, vulkan or auto (default auto). Goldens are kept per renderer.
+  --game ID       the game it is (dmbmx or maxremix): needed with --exe. Default: the one gen/game.h names.
+  --renderer R    gl, vulkan or auto (default auto). Goldens are kept per renderer. A renderer that cannot start
+                  falls back to another, and the run does not show it: check the game's log when recording.
   --window        compare the picture put in the window (--shot-window) instead of the internal picture.
                   Needed to tell renderers apart: the internal picture comes from the CPU renderer either way.
   --only NAME     run only the scenarios whose name contains NAME
@@ -191,13 +193,13 @@ def run(exe, cue, name, sc, renderer, window, keep):
 
 
 def main(argv):
-    opts = {'exe': None, 'renderer': 'auto', 'window': False, 'only': '', 'tolerance': 0.0, 'channel': 8,
+    opts = {'exe': None, 'game': None, 'renderer': 'auto', 'window': False, 'only': '', 'tolerance': 0.0, 'channel': 8,
             'time-tolerance': 25.0, 'timing': True}
     pos = []
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ('--exe', '--renderer', '--only', '--tolerance', '--channel', '--time-tolerance') and i + 1 < len(argv):
+        if a in ('--exe', '--game', '--renderer', '--only', '--tolerance', '--channel', '--time-tolerance') and i + 1 < len(argv):
             v = argv[i + 1]; i += 2
             opts[a[2:]] = float(v) if a in ('--tolerance', '--time-tolerance') else int(v) if a == '--channel' else v
         elif a == '--window': opts['window'] = True; i += 1
@@ -210,9 +212,14 @@ def main(argv):
     exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', 'dmrecomp.exe' if os.name == 'nt' else 'dmrecomp'))
     if not os.path.isabs(cue) or not os.path.exists(cue): print('give the absolute path of the .cue'); return 2
     if not os.path.exists(exe): print('no game at %s: build it first or give --exe' % exe); return 2
+    # an --exe from elsewhere (a launcher build of another game) may not be the game gen/game.h names: its goldens
+    # must not land on that game's, so it says which game it is
+    if opts['exe'] and not opts['game']:
+        print('with --exe, give --game too (dmbmx or maxremix): the goldens are kept per game'); return 2
+    gid = opts['game'] or game_id()
     kind = opts['renderer'] + ('-window' if opts['window'] else '')
-    gold_root = os.path.join(RUN, 'golden', game_id(), kind)
-    diff_root = os.path.join(RUN, 'golden-diff', game_id(), kind)
+    gold_root = os.path.join(RUN, 'golden', gid, kind)
+    diff_root = os.path.join(RUN, 'golden-diff', gid, kind)
     names = [n for n in SCENARIOS if opts['only'] in n]
     if not names:   # a typo in --only must not pass as "0 of 0 match"
         print('no scenario matches --only %r (scenarios: %s)' % (opts['only'], ', '.join(SCENARIOS))); return 2
