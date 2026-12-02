@@ -347,8 +347,10 @@ static void config_write_default(const char *path) {
                "# off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100\n"
                "upscale = off\n"
                "fsr_sharpness = 80\n"
-               "# 1 = frames are shown only at the monitor's refresh, so the picture never tears (where the driver has to wait\n"
-               "# for it, a screen that is not 60 or 120 Hz may stutter); 0 = frames are shown as soon as they are ready and can tear\n"
+               "# 1 = frames are shown only at the monitor's refresh, so the picture never tears (Vulkan and OpenGL). Where the\n"
+               "# driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, sound too) and\n"
+               "# fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as\n"
+               "# they are ready and can tear\n"
                "vsync = 0\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"
                "cpu_assist = 1\n"
@@ -717,6 +719,7 @@ void host_init(void) {
     if (g_renderer) { order[0] = &gfx_vk_backend; order[1] = &gfx_gl_backend; order[2] = &gfx_soft_backend; }
     gfx_vk_need_renderer = g_renderer == 2 && g_gpu_gl;
     gfx_vk_no_software = g_renderer == 2;   /* auto: OpenGL on the graphics card is better than Vulkan on the CPU */
+    gfx_vk_vsync_at_start = g_vsync;
     for (int i = 0; order[i]; i++) {
         if (order[i]->init(win_w, win_h, GAME_NAME " (static recomp)")) { gfx = order[i]; break; }
         if (!order[i + 1]) { fprintf(stderr, "FATAL: Cannot open a window.\n"); plat_message("Cannot open a window."); plat_exit(1); }
@@ -1005,7 +1008,9 @@ void host_frame(void) {
         if (first) {   /* no time left over: this frame ran late. Half of 120 frames late at scale 2 or 4 means the CPU is too slow for it. */
             static int late, seen, last_scale;
             if (g_gpu_scale != last_scale) { last_scale = g_gpu_scale; late = seen = 0; }   /* F6 or an earlier drop: count afresh */
-            if (g_gpu_scale > 1 && el > target + target / 8) late++;
+            /* with vsync the present may wait for the monitor, and a screen slower than 59.94 Hz then makes every frame
+               late though the CPU keeps up: scale_auto does not count frames as late while vsync is on */
+            if (g_gpu_scale > 1 && !g_vsync && el > target + target / 8) late++;
             if (g_gpu_scale > 1 && ++seen == 120) {
                 if (g_scale_auto && g_gpu_scale > 1 && late >= 60) {
                     g_gpu_scale = g_gpu_scale == 4 ? 2 : 1; gpu_set_scale(); show_settings();

@@ -27,6 +27,7 @@ static VkSurfaceKHR surf; static VkDebugUtilsMessengerEXT msgr; static PFN_vkDes
 static VkSwapchainKHR swap; static VkImage simg[MAX_IMAGES]; static VkSemaphore rel[MAX_IMAGES]; static uint32_t nimg;
 static VkFormat sfmt; static VkExtent2D sext; static int req_w, req_h, sc_dirty;   /* req_*: the client size the swapchain was asked for */ static VkPresentModeKHR pmode;
 static int has_mailbox, has_immediate;   /* present modes the chosen device offers for the window (FIFO is always there) */
+int gfx_vk_vsync_at_start;               /* gfx.h: the vsync setting when the backend starts (0 in tools/vktest.c) */
 /* the present mode for vsync on or off. Off: IMMEDIATE (never waits, can tear), else MAILBOX, else FIFO, as before the
    setting existed. On: MAILBOX (never tears and never waits: the newest frame is shown at the refresh), else FIFO (waits) */
 static VkPresentModeKHR vk_pmode(int vsync) {
@@ -326,7 +327,7 @@ static int pick_device(void) {
                     if (pm[k] == VK_PRESENT_MODE_MAILBOX_KHR) has_mailbox = 1;
                     if (pm[k] == VK_PRESENT_MODE_IMMEDIATE_KHR) has_immediate = 1;
                 }
-            best_pm = vk_pmode(0);
+            best_pm = vk_pmode(gfx_vk_vsync_at_start);
             fprintf(stderr, "[video] Vulkan: %s\n", pr.deviceName);
         }
     }

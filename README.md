@@ -82,9 +82,10 @@ Every key and mouse button can be changed (see Settings; the launcher has a "Pre
 
 Escape opens a menu while playing (on a gamepad: hold Back and Start; `pad_menu` changes that). The game stands still while it is open. Its first
 page changes the internal resolution, picture filter, aspect ratio, FSR, widescreen, fullscreen, volume and rumble, and
-has More... and Exit game. More... opens a second page (Triangle or Back returns to the first): VSync turns `vsync` (below) on or off at once; Undo changes sets those
+has More... and Exit game. More... opens a second page (Triangle or Back returns to the first): Undo changes sets those
 settings back to what they were when the menu was opened; Reset to defaults gives them the values of a new settings file (Undo
-changes brings them back while the menu is still open). Other settings in the file are not touched. Card backup restores
+changes brings them back while the menu is still open; both cover VSync too). VSync turns `vsync` (below) on or off at
+once. Other settings in the file are not touched. Card backup restores
 one of the card backups (below): Left / Right pick card 1 or 2 and backup #1 to #3 (the line under the menu names the
 file and when it was saved), Cross asks, and Cross again (at least 1 second later; a quicker one, such as the second
 click of a double click, only asks again) restores it and closes the game, because the game keeps the
@@ -128,7 +129,7 @@ wider). `--set` takes only valid values.
 | `fullscreen_size` | `native` or `WxH`: switches the display to that mode | |
 | `widescreen` | `off`, `16:9`, `16:10`, `21:9`, `32:9` (experimental), or another shape up to 6:1 typed in | F10 cycles off, 16:9, 21:9, 32:9 |
 | `upscale` | `off`, `fsr` AMD FidelityFX Super Resolution 1 | F9 |
-| `vsync` | `0` (default) shows each frame as soon as it is ready, as before (Vulkan: its immediate mode when the driver has it, else the closest it has), so the picture can tear; `1` shows frames only at the monitor's refresh, so it never tears. Under Vulkan, `1` uses the mailbox mode when the driver has it (the newest frame is shown at each refresh and nothing waits), else the wait-for-refresh mode (fifo), as OpenGL does with swap interval 1; with waiting, a screen that is not 60 or 120 Hz may stutter, since the game keeps the console's own timing. The game's log names the Vulkan mode in use (`[video] Vulkan present mode`) | in the menu (More...) |
+| `vsync` | `0` (default) shows each frame as soon as it is ready, as before (Vulkan: its immediate mode when the driver has it, else the closest it has), so the picture can tear; `1` shows frames only at the monitor's refresh, so it never tears (Vulkan and OpenGL; not the plain window without either, and the log says when an OpenGL driver refuses). Under Vulkan, `1` uses the mailbox mode when the driver has it (the newest frame is shown at each refresh and nothing waits), else the wait-for-refresh mode (fifo), as OpenGL does with swap interval 1 (AMD's Windows Vulkan driver has no mailbox). With waiting, the game keeps the console's 59.94 Hz only on a screen of about 60 Hz or faster: below that it runs at the screen's rate (slower, sound too), a screen near 60 Hz may repeat a frame now and then, and fast-forward is capped at 8 times the refresh rate. While `vsync` is on, `scale_auto` does not lower the resolution (a frame that waited would count as late). The game's log names the Vulkan mode in use (`[video] Vulkan present mode`) | in the menu (More...) |
 | `fsr_sharpness` | `0`-`100`, how much sharpening FSR adds | |
 | `cpu_assist` | `1` hold 30 fps, `0` console timing | |
 | `skip_intro` | `always` (default) skips the three movies shown when the game starts (about 2 minutes 20 seconds) every time, by pressing Start for you while they play; `after_first` plays them at the first start only, then sets `intro_seen = 1` (set it to `0` to see them again); `never` shows them. Files from before `config_version` 3 said `1` (now `always`) or `0` (now `never`), so nothing changes for them. It switches itself off 5 seconds after the last of them, so a movie watched later from the menus should play (by design; none was watched to check), and a run with `--auto-start` or a button script is left alone. Checked with both games on Windows by timed runs, not by hand and not on the Linux build | |

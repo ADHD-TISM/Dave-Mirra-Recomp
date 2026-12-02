@@ -86,7 +86,7 @@ static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_VSYNC, MI_REVERT, MI_RESET, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };   /* Undo first, as before VSync */
 static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
                                   MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
                                   MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
