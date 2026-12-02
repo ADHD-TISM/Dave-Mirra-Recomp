@@ -605,6 +605,34 @@ def one_folder():
     check("compile_game records whether the game watches, for this build only",
           'C.set("build_watch", bk if _source_watches(P) else None)' in inspect.getsource(dml.compile_game))
 
+def sdl_and_settings():
+    """A build never downloads SDL2 (only Download and prepare --accept-downloads do), a damaged SDL2.dll is not used,
+    and the stick dead zone takes every value the game does."""
+    P = dml.Paths(os.path.join(T, "sdlroot")); P.use("dmbmx"); os.makedirs(P.game, exist_ok=True)
+    fetched, said = [], []
+    real_fetch, real_win = dml.fetch, dml.WINDOWS
+    dml.fetch = lambda *a, **k: fetched.append(a) or (_ for _ in ()).throw(dml.Fail("no network in the test"))
+    dml.WINDOWS = True
+    try:
+        dml.place_sdl_win(P, said.append)
+        check("a build without SDL2 does not download it, and says so",
+              not fetched and any("not downloaded" in s for s in said) and not os.path.exists(os.path.join(P.game, "SDL2.dll")),
+              "%r %r" % (fetched, said))
+        os.makedirs(P.sdl_win, exist_ok=True)
+        for f in dml.SDL_WIN_FILES: open(os.path.join(P.sdl_win, f), "wb").write(b"not the real one")
+        said.clear()
+        dml.place_sdl_win(P, said.append)
+        check("a damaged SDL2.dll in tools is not put beside the game", not fetched and not os.path.exists(os.path.join(P.game, "SDL2.dll"))
+              and not dml.sdl_win_ok(P), repr(said))
+    finally:
+        dml.fetch, dml.WINDOWS = real_fetch, real_win
+    ok = [v for v in ("0", "7", "30", "40", "50") if dml.valid_setting("stick_deadzone", v)]
+    bad = [v for v in ("51", "-1", "960x720", "ten") if dml.valid_setting("stick_deadzone", v)]
+    check("stick_deadzone takes 0..50 and nothing else", ok == ["0", "7", "30", "40", "50"] and not bad, "%r %r" % (ok, bad))
+    check("skip_intro takes the old 0 and 1", dml.valid_setting("skip_intro", "0") and dml.valid_setting("skip_intro", "1"))
+    check("the defaults are as before: intro skipped, no dead zone",
+          dml.SCHEMA["skip_intro"][5] == "always" and dml.SCHEMA["stick_deadzone"][5] == "0")
+
 def watch_or_job():
     """play() in a one-folder launcher: a game that watches gets DMRECOMP_WATCH_PID and no job; an older game gets the
     job and no variable, and a job that cannot be made is said; the window's own Play and a one-file launcher get neither."""
@@ -790,5 +818,6 @@ helpers()
 close_with_starter()
 one_folder()
 watch_or_job()
+sdl_and_settings()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

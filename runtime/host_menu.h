@@ -341,7 +341,13 @@ static int menu_pad_combo;   /* pad_menu is held on player 1's gamepad */
 static u32 menu_buttons(void) {
     static unsigned probe;
     u16 b = 0; u32 r;
-    for (int i = 0; i < 16; i++) for (int j = 0; j < MAXKEYS && keymap[i][j]; j++) if (key(keymap[i][j])) { b |= (u16)(1 << i); break; }
+    /* The arrows and Enter mean only their own menu action here (below), whatever the game's controls bind them to:
+       an arrow bound to Cross would otherwise both move and select with one press, and the selection may be Exit. */
+    for (int i = 0; i < 16; i++) for (int j = 0; j < MAXKEYS && keymap[i][j]; j++) {
+        int k = keymap[i][j];
+        if (k == HK_UP || k == HK_DOWN || k == HK_LEFT || k == HK_RIGHT || k == HK_ENTER) continue;
+        if (key(k)) { b |= (u16)(1 << i); break; }
+    }
     mouse_input(&b);
     HostPad s;
     menu_pad_combo = 0; int menu_pad_one = 0;

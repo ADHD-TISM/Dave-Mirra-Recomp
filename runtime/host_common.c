@@ -42,7 +42,7 @@ static u32 *fb; static int fb_w = 640, fb_h = 480;
 static double last_frame;   /* ms */
 static int turbo;
 int g_turbo, g_auto_start;   /* test aids: --turbo, --auto-start N */
-int g_skip_intro = 2;        /* skip_intro: 0 never, 1 always, 2 after_first (default): Start is pressed for the player while the movies shown at start-up play */
+int g_skip_intro = 1;        /* skip_intro: 0 never, 1 always (default, as before), 2 after_first: Start is pressed for the player while the movies shown at start-up play */
 static int g_intro_seen;      /* intro_seen = 1: the start-up movies have played once, so after_first skips them */
 unsigned g_mdec_frames;      /* movie pictures decoded since start (mdec.c); never reset, unlike g_stat_mdec */
 static unsigned input_frame;
@@ -66,7 +66,7 @@ static int pads_away(void) {
     return was_in_front;
 }
 int g_rumble = 1, g_player2 = 1;
-static int g_stick_deadzone = 10;   /* ini stick_deadzone, percent: see deadzone() */
+static int g_stick_deadzone = 0;    /* ini stick_deadzone, percent: see deadzone(); 0 (default) leaves the stick as before */
 int g_tap_hold = 1;   /* ini tap_hold (host.h): 0 gives the key timing from before 936cf23 */
 static int g_volume = 100;    /* volume: percent, 0 to 100 */
 extern int g_pad_analog[2], g_dualshock;
@@ -266,9 +266,9 @@ static void config_migrate(const char *path, int ver) {
     for (int v = ver; v < CONFIG_VERSION; v++) {
         switch (v) {
         case 1: break;   /* 1 -> 2: no setting changed; the file only gets its config_version line */
-        case 2:          /* 2 -> 3: skip_intro gains after_first, the new default. The old 1 (skip) becomes after_first with the
-                            movies already seen: this player has started the game before, and nothing they see changes. */
-            if (g_skip_intro == 1) { config_store("skip_intro", "after_first"); config_store("intro_seen", "1"); g_skip_intro = 2; g_intro_seen = 1; }
+        case 2:          /* 2 -> 3: skip_intro takes names (always, never, after_first); the old 1 and 0 get theirs, so
+                            nothing a player sees changes */
+            if (g_skip_intro == 1) config_store("skip_intro", "always");
             else if (g_skip_intro == 0) config_store("skip_intro", "never");
             break;
         }
@@ -337,9 +337,9 @@ static void config_write_default(const char *path) {
                "fsr_sharpness = 80\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"
                "cpu_assist = 1\n"
-               "# The movies shown when the game starts (the publisher, the developer and the intro): after_first = play them at\n"
-               "# the first start only, always = skip them every time, never = always play them\n"
-               "skip_intro = after_first\n"
+               "# The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every\n"
+               "# time, after_first = play them at the first start only, never = always play them\n"
+               "skip_intro = always\n"
                "# 1 = they have played once (the game sets it; 0 plays them again at the next start)\n"
                "intro_seen = 0\n"
                "# Sound volume in percent, 0 to 100 (also in the menu while playing)\n"
@@ -350,7 +350,8 @@ static void config_write_default(const char *path) {
                "dualshock = 1\n"
                "rumble = 1\n"
                "# Stick travel from the centre, in percent (0 to 50), that counts as centred: raise it if the bike drifts\n"
-               "stick_deadzone = 10\n"
+               "# (0 = the stick exactly as the pad gives it)\n"
+               "stick_deadzone = 0\n"
                "# 1 = a quick key tap always reaches the game (each press lasts 4 frames at least), 0 = keys exactly as held\n"
                "tap_hold = 1\n"
                "# 1 = a second gamepad, when plugged in, is player 2\n"
@@ -407,7 +408,12 @@ void host_load_config(const char *path) {
                 char *e; long v = strtol(val, &e, 10);
                 if (e != val && !*e && v >= 1 && v <= 1000000) { ver = (int)v; continue; }
             }
-            else if (host_set_option(name, val)) continue;
+            else if (host_set_option(name, val)) {
+                /* a later line for the same setting is the one used: an earlier out-of-range one needs no writing back */
+                for (int i = 0; i < nfix; i++)
+                    if (!_stricmp(fix[i].name, name)) { fix[i] = fix[--nfix]; i--; }
+                continue;
+            }
             else if (config_clamp(name, val, fixed, sizeof fixed) && host_set_option(name, fixed)) {
                 fprintf(stderr, "%s line %d: %s = %s is out of range; using %s\n", path, n, name, val, fixed);
                 if (nfix < 16 && strlen(name) < sizeof fix[0].name) {
@@ -453,6 +459,7 @@ static u8 axis(int v, int flip) { v = (flip ? -v : v) / 256 + 128; return (u8)(v
    Past it the rest of the travel is stretched to the full range, so a small push past the edge is a small value
    (no jump) and the stick still reaches full scale. Round, not per axis, so diagonals are not pulled to the axes. */
 static void deadzone(int16_t *x, int16_t *y) {
+    if (g_stick_deadzone <= 0) return;   /* off: the axis values exactly as the pad gives them */
     double fx = *x, fy = *y, m = sqrt(fx * fx + fy * fy), dz = g_stick_deadzone * 327.67;
     if (m <= dz) { *x = *y = 0; return; }
     /* not limited to the circle: a stick pushed into a corner still gives full scale on both axes, as before */

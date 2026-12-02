@@ -42,13 +42,19 @@ void crash_test(void) {
     else *(volatile int *)(size_t)crash_sink = 1;   /* crash_sink is 0: a write to address 0 */
 }
 
-/* crash-<local time>; a second crash in the same second gets -2, -3 ... */
-static void crash_name(int (*make)(const char *)) {
+/* crash-<local time>; a second crash in the same second gets -2, -3 ... 1 when a new folder was made (crash_dir) */
+static int crash_name(int (*make)(const char *)) {
     time_t t = time(NULL); struct tm *tm = localtime(&t);
     char base[40];
     if (tm) strftime(base, sizeof base, "crash-%Y%m%d-%H%M%S", tm); else snprintf(base, sizeof base, "crash-%ld", (long)t);
     snprintf(crash_dir, sizeof crash_dir, "%s", base);
-    for (int i = 2; i < 100 && !make(crash_dir); i++) snprintf(crash_dir, sizeof crash_dir, "%s-%d", base, i);
+    if (make(crash_dir)) return 1;
+    for (int i = 2; i < 100; i++) {
+        snprintf(crash_dir, sizeof crash_dir, "%s-%d", base, i);
+        if (make(crash_dir)) return 1;
+    }
+    crash_dir[0] = 0;   /* no folder: nothing is written in one, and no dialog says one was saved */
+    return 0;
 }
 static void crash_copy(const char *from, const char *name) {
     char to[600]; snprintf(to, sizeof to, "%s/%s", crash_dir, name);
@@ -130,7 +136,9 @@ static void crash_clean(void) {
     if (h == INVALID_HANDLE_VALUE) return;
     static char store[64][64]; char *names[64]; int n = 0;
     do {
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && crash_is_report(fd.cFileName) && strlen(fd.cFileName) < 64 && n < 64) {
+        /* a junction or link named like a report is never followed: its target is not ours to empty */
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            && crash_is_report(fd.cFileName) && strlen(fd.cFileName) < 64 && n < 64) {
             snprintf(store[n], sizeof store[n], "%s", fd.cFileName); names[n] = store[n]; n++;
         }
     } while (FindNextFileA(h, &fd));
@@ -204,6 +212,9 @@ static BOOL CALLBACK hide_own(HWND w, LPARAM pid) {
     return TRUE;
 }
 
+/* The worker's stages, for crash_filter's waits: the files can hang only on a broken disk, the dialog waits for the
+   player, and the log line last may wait for ever on a stdio lock the crashed thread holds. */
+static HANDLE crash_files_done, crash_dialog_done;
 static DWORD WINAPI crash_worker(LPVOID unused) {
     (void)unused;
     const EXCEPTION_RECORD *er = crash_ep->ExceptionRecord;
@@ -214,42 +225,65 @@ static DWORD WINAPI crash_worker(LPVOID unused) {
         snprintf(what + n, sizeof what - n, ", %s address %p", er->ExceptionInformation[0] == 1 ? "writing" : er->ExceptionInformation[0] == 8 ? "running" : "reading",
                  (void *)er->ExceptionInformation[1]);
     }
-    crash_name(make_dir);
-    write_dump();
-    char path[600]; snprintf(path, sizeof path, "%s\\crash.txt", crash_dir);
-    for (int pass = 0; pass < 2; pass++) {   /* the report, then the same into the log */
-        FILE *o = pass ? stderr : fopen(path, "w");
-        if (!o) continue;
-        if (pass) fprintf(o, "[crash] ");
-        crash_head(o, what);
-        where(o, "host address", er->ExceptionAddress);
+    int have_dir = crash_name(make_dir);
+    if (have_dir) {   /* the report folder first: it is what is kept; no stdio stream the crashed thread may hold */
+        write_dump();
+        char path[600]; snprintf(path, sizeof path, "%s\\crash.txt", crash_dir);
+        FILE *o = fopen(path, "w");
+        if (o) {
+            crash_head(o, what);
+            where(o, "host address", er->ExceptionAddress);
 #ifdef _WIN64
-        fprintf(o, "host rsp: %p, thread %lu\n", (void *)crash_ep->ContextRecord->Rsp, (unsigned long)crash_tid);
+            fprintf(o, "host rsp: %p, thread %lu\n", (void *)crash_ep->ContextRecord->Rsp, (unsigned long)crash_tid);
 #endif
-        host_crash_report(o);
-        if (pass) fprintf(o, "[crash] report folder: %s\n", crash_dir); else fclose(o);
+            host_crash_report(o);
+            fclose(o);
+        }
+        crash_copy("dmrecomp.ini", "dmrecomp.ini");
+        crash_copy("last-run.log", "last-run.log");
     }
-    fflush(stderr);
-    crash_copy("dmrecomp.ini", "dmrecomp.ini");
-    crash_copy("last-run.log", "last-run.log");
+    SetEvent(crash_files_done);
     if (!crash_quiet) {
-        char full[MAX_PATH]; if (!GetFullPathNameA(crash_dir, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", crash_dir);
+        char full[MAX_PATH] = "";
+        if (have_dir && !GetFullPathNameA(crash_dir, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", crash_dir);
         EnumWindows(hide_own, (LPARAM)GetCurrentProcessId());   /* a fullscreen game window must not cover the box */
         char msg[1024];
-        snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nA report was saved in:\n%s\n\n"
-                 "Please send that folder along with a bug report.\n\nOpen the folder now?", what, full);
-        if (MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_YESNO | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
-            ShellExecuteA(NULL, "open", full, NULL, NULL, SW_SHOWNORMAL);
+        if (have_dir) {
+            snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nA report was saved in:\n%s\n\n"
+                     "Please send that folder along with a bug report.\n\nOpen the folder now?", what, full);
+            if (MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_YESNO | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
+                ShellExecuteA(NULL, "open", full, NULL, NULL, SW_SHOWNORMAL);
+        } else {
+            snprintf(msg, sizeof msg, GAME_NAME " stopped because of an error:\n%s\n\nNo report could be saved "
+                     "(a folder could not be made in the game's folder).", what);
+            MessageBoxA(NULL, msg, "dmrecomp", MB_ICONERROR | MB_OK | MB_TOPMOST | MB_SETFOREGROUND);
+        }
     }
+    SetEvent(crash_dialog_done);
+    /* the same into the log, last: this may wait for ever on a lock the crashed thread holds (crash_filter does not) */
+    fprintf(stderr, "[crash] ");
+    crash_head(stderr, what);
+    where(stderr, "host address", er->ExceptionAddress);
+    host_crash_report(stderr);
+    fprintf(stderr, "[crash] report folder: %s\n", have_dir ? crash_dir : "(none could be made)");
+    fflush(stderr);
     return 0;
 }
 
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     if (InterlockedExchange(&crash_once, 1)) { Sleep(INFINITE); }   /* a second thread crashing meanwhile waits for the end */
     crash_ep = ep; crash_tid = GetCurrentThreadId();
+    crash_files_done = CreateEventA(NULL, TRUE, FALSE, NULL);
+    crash_dialog_done = CreateEventA(NULL, TRUE, FALSE, NULL);
     /* the report runs on a fresh thread: the crashed one may have almost no stack left */
     HANDLE t = CreateThread(NULL, 1 << 20, crash_worker, NULL, 0, NULL);
-    if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+    if (t) {
+        /* bounded waits, so a hung write never keeps a crashed game alive; only the dialog waits for the player */
+        if (crash_files_done) WaitForSingleObject(crash_files_done, 30000);
+        if (crash_dialog_done) WaitForSingleObject(crash_dialog_done, crash_quiet ? 0 : INFINITE);
+        WaitForSingleObject(t, 2000);   /* the log line, if stderr is free */
+        CloseHandle(t);
+    }
     TerminateProcess(GetCurrentProcess(), 1);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -285,7 +319,8 @@ static void crash_clean(void) {
     DIR *d = opendir("."); if (!d) return;
     static char store[64][64]; char *names[64]; int n = 0; struct dirent *e; struct stat st;
     while ((e = readdir(d)) && n < 64)
-        if (crash_is_report(e->d_name) && strlen(e->d_name) < 64 && stat(e->d_name, &st) == 0 && S_ISDIR(st.st_mode)) {
+        /* lstat: a symlink named like a report is not a folder of ours, and is never followed */
+        if (crash_is_report(e->d_name) && strlen(e->d_name) < 64 && lstat(e->d_name, &st) == 0 && S_ISDIR(st.st_mode)) {
             snprintf(store[n], sizeof store[n], "%s", e->d_name); names[n] = store[n]; n++;
         }
     closedir(d);
@@ -299,14 +334,17 @@ int crash_open_folder(void) {
 
 static void on_signal(int sig, siginfo_t *si, void *uc) {
     (void)uc;
+    /* The report below uses stdio, which is not safe in a signal handler: a crash inside malloc or stdio can make it
+       wait for ever on a lock. alarm (safe here) ends the process in 5 s if so, rather than leaving a hung game. */
+    alarm(5);
     char what[160];
     snprintf(what, sizeof what, "%s (signal %d), address %p", sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error" :
              sig == SIGILL ? "illegal instruction" : sig == SIGFPE ? "arithmetic error" : sig == SIGABRT ? "abort()" : "signal",
              sig, si ? si->si_addr : NULL);
-    crash_name(make_dir);
+    int have_dir = crash_name(make_dir);
     char path[600]; snprintf(path, sizeof path, "%s/crash.txt", crash_dir);
     for (int pass = 0; pass < 2; pass++) {
-        FILE *o = pass ? stderr : fopen(path, "w");
+        FILE *o = pass ? stderr : have_dir ? fopen(path, "w") : NULL;
         if (!o) continue;
         if (pass) fprintf(o, "[crash] ");
         crash_head(o, what);
@@ -314,11 +352,13 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
 #if defined(__GLIBC__)
         { void *bt[32]; int n = backtrace(bt, 32); fprintf(o, "host backtrace:\n"); fflush(o); backtrace_symbols_fd(bt, n, fileno(o)); }
 #endif
-        if (pass) fprintf(o, "[crash] report folder: %s\n", crash_dir); else fclose(o);
+        if (pass) fprintf(o, "[crash] report folder: %s\n", have_dir ? crash_dir : "(none could be made)"); else fclose(o);
     }
     fflush(stderr);
-    crash_copy("dmrecomp.ini", "dmrecomp.ini");
-    crash_copy("last-run.log", "last-run.log");
+    if (have_dir) {
+        crash_copy("dmrecomp.ini", "dmrecomp.ini");
+        crash_copy("last-run.log", "last-run.log");
+    }
     signal(sig, SIG_DFL);
     raise(sig);
 }

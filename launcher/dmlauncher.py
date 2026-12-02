@@ -73,6 +73,8 @@ SDL_WIN_NAME = "SDL2-2.30.9-win32-x64"
 SDL_WIN_URL = "https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/%s.zip" % SDL_WIN_NAME
 SDL_WIN_SHA256 = "42405cc9ca65d520f23bc62d99edcf836738426917cd1aa7a3c5f17bcaa95cbd"
 SDL_WIN_FILES = ("SDL2.dll", "README-SDL.txt")   # SDL asks for README-SDL.txt (it names the zlib licence) to go with the DLL
+# SDL2.dll in that zip: an install is checked by it (a newer release, or a damaged file, is fetched again by Download)
+SDL_WIN_DLL_SHA256 = "58f0a2af6653445b48e58ace6890fbe237bf76452c9743e800358d6b935ded64"
 # Python for the code translator, used only when the launcher itself is a packaged exe.
 PY_URL = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
@@ -516,15 +518,25 @@ def toolchain_ok(P):
     return ok
 
 
+def sdl_win_ok(P):
+    """Windows: SDL2's build is in tools/sdl2-win, and its DLL is the pinned one."""
+    try:
+        return (all(os.path.isfile(os.path.join(P.sdl_win, f)) for f in SDL_WIN_FILES)
+                and sha256_file(os.path.join(P.sdl_win, "SDL2.dll")) == SDL_WIN_DLL_SHA256)
+    except OSError:
+        return False
+
+
 def install_sdl_win(P, log):
-    """Windows: fetch SDL2's own build once (into tools/sdl2-win). A failure is not fatal: the game then reads XInput
-    gamepads only, as before, and the next build tries again."""
-    if all(os.path.isfile(os.path.join(P.sdl_win, f)) for f in SDL_WIN_FILES):
+    """Windows: fetch SDL2's own build once (into tools/sdl2-win). Called only where downloads were agreed to
+    (install_toolchain: Download, prepare --accept-downloads). A failure is not fatal: the game then reads XInput
+    gamepads only, as before, and the next Download tries again."""
+    if sdl_win_ok(P):
         return True
     z = os.path.join(P.dl, SDL_WIN_NAME + ".zip")
     try:
         if not (os.path.isfile(z) and sha256_file(z) == SDL_WIN_SHA256):
-            log("downloading SDL2, for PlayStation and other gamepads (about 1 MB)")
+            log("downloading SDL2, for PlayStation and other gamepads (about 0.6 MB)")
             fetch(SDL_WIN_URL, z, log, SDL_WIN_SHA256, "SDL2")
         tmp = P.sdl_win + ".tmp"
         shutil.rmtree(tmp, ignore_errors=True)
@@ -532,6 +544,8 @@ def install_sdl_win(P, log):
         missing = [f for f in SDL_WIN_FILES if not os.path.isfile(os.path.join(tmp, f))]
         if missing:
             raise Fail("the SDL2 download has no %s" % ", ".join(missing))
+        if sha256_file(os.path.join(tmp, "SDL2.dll")) != SDL_WIN_DLL_SHA256:
+            raise Fail("the SDL2.dll in the download is not the expected one")
         replace_dir(tmp, P.sdl_win)
         os.remove(z)
         return True
@@ -541,8 +555,14 @@ def install_sdl_win(P, log):
 
 
 def place_sdl_win(P, log):
-    """Windows: SDL2.dll and its licence beside the built game. The game uses the DLL only from its own folder."""
-    if not WINDOWS or not install_sdl_win(P, log):
+    """Windows: SDL2.dll and its licence beside the built game. The game uses the DLL only from its own folder.
+    Never downloads (a build does not; Download and prepare --accept-downloads fetch SDL2 with the build tools): without
+    SDL2 in tools/ it says so, and the game reads XInput pads only."""
+    if not WINDOWS:
+        return
+    if not sdl_win_ok(P):
+        log("SDL2 is not downloaded (Download, or prepare with --accept-downloads, fetches it): PlayStation and other "
+            "non-Xbox gamepads will not work; Xbox pads and the keyboard do")
         return
     for f in SDL_WIN_FILES:
         out = f
@@ -1710,9 +1730,9 @@ SETTINGS = [
     ("upscale", "Video", "Upscaler", "choice", ["off", "fsr"], "off",
      "off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100"),
     ("fsr_sharpness", "Video", "FSR sharpness (0-100)", "combo", ["0", "25", "50", "80", "100"], "80", None),
-    ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["after_first", "always", "never"], "after_first",
-     "The movies shown when the game starts (the publisher, the developer and the intro): after_first = play them at "
-     "the first start only, always = skip them every time, never = always play them"),
+    ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["always", "after_first", "never"], "always",
+     "The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every "
+     "time, after_first = play them at the first start only, never = always play them"),
     ("cpu_assist", "Gameplay", "Hold 30 fps in busy scenes", "bool", B01, "1",
      "1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns"),
     ("volume", "Audio", "Volume (percent)", "choice", ["0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"], "100",
@@ -1722,8 +1742,9 @@ SETTINGS = [
     ("dualshock", "Gameplay", "DualShock pad (sticks, rumble)", "bool", B01, "1",
      "Controllers. dualshock = 0 makes the game see a plain digital pad (no sticks, no rumble)."),
     ("rumble", "Gameplay", "Rumble", "bool", B01, "1", None),
-    ("stick_deadzone", "Gameplay", "Stick deadzone (percent)", "combo", ["0", "5", "10", "15", "20", "25", "30"], "10",
-     "Stick travel from the centre, in percent (0 to 50), that counts as centred: raise it if the bike drifts"),
+    ("stick_deadzone", "Gameplay", "Stick deadzone (percent)", "combo", ["0", "5", "10", "15", "20", "25", "30"], "0",
+     "Stick travel from the centre, in percent (0 to 50), that counts as centred: raise it if the bike drifts "
+     "(0 = the stick exactly as the pad gives it)"),
     ("tap_hold", "Gameplay", "Keep quick key taps", "bool", B01, "1",
      "1 = a quick key tap always reaches the game (each press lasts 4 frames at least), 0 = keys exactly as held"),
     ("player2", "Gameplay", "Second gamepad is player 2", "bool", B01, "1",
@@ -1803,11 +1824,15 @@ def valid_setting(key, val):
         if len(parts) == 1:
             return parts[0] in PADNAMES
         return len(parts) == 2 and parts[0] != parts[1] and all(p in PADNAMES and p != "none" for p in parts)
+    if key == "skip_intro" and val in ("0", "1"):   # the names before config_version 3, which the game still takes
+        return True
     if s[3] in ("choice", "bool"):
         return val.lower() in [c.lower() for c in s[4]]
     if s[3] == "combo":
         if key == "fsr_sharpness":
             return val.isdecimal() and val.isascii() and 0 <= int(val) <= 100
+        if key == "stick_deadzone":     # the game's range (host_common.c), more than the list offers
+            return val.isdecimal() and val.isascii() and 0 <= int(val) <= 50
         m = re.fullmatch(r"(\d{3,5})x(\d{3,5})", val)   # the game wants a lower-case x and at most 16384
         return val.lower() == s[5] or bool(m and 320 <= int(m.group(1)) <= 16384 and 240 <= int(m.group(2)) <= 16384)
     parts = [p.strip() for p in val.split(",")]
@@ -2441,6 +2466,8 @@ def prepare(root, argv):
         say(0.25, "Downloading the project")
         install_project(P, C, log, want=release_tag())
     elif accept:   # a packaged release builds its own project version, also when the player goes back to an older one
+        if WINDOWS and not sdl_win_ok(P):   # build tools from before SDL2 came along (or an older SDL release)
+            install_sdl_win(P, log)
         want = release_tag()
         say(0.25, ("Getting project version %s" % want) if want else "Checking for a newer project version")
         install_project(P, C, log, want=want)

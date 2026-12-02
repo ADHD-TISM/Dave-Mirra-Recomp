@@ -199,6 +199,8 @@ def main(argv):
     gold_root = os.path.join(RUN, 'golden', game_id(), kind)
     diff_root = os.path.join(RUN, 'golden-diff', game_id(), kind)
     names = [n for n in SCENARIOS if opts['only'] in n]
+    if not names:   # a typo in --only must not pass as "0 of 0 match"
+        print('no scenario matches --only %r (scenarios: %s)' % (opts['only'], ', '.join(SCENARIOS))); return 2
     failed = 0
     if mode == 'check': shutil.rmtree(diff_root, ignore_errors=True)
     for name in names:
@@ -234,9 +236,11 @@ def main(argv):
                     for again in range(2):
                         if not over(times): break
                         t2 = tempfile.mkdtemp(prefix='golden-time-')
-                        try: _, _, more = run(exe, cue, name, sc, opts['renderer'], opts['window'], t2)
+                        try: c2, miss2, more = run(exe, cue, name, sc, opts['renderer'], opts['window'], t2)
                         finally: shutil.rmtree(t2, ignore_errors=True)
-                        if more: times = dict(times, p50=min(times['p50'], more['p50']), p99=min(times['p99'], more['p99']))
+                        # only a run that ended well and wrote every frame counts: a crash after a few fast frames is no time
+                        if more and c2 == 0 and not miss2:
+                            times = dict(times, p50=min(times['p50'], more['p50']), p99=min(times['p99'], more['p99']))
                     for k, label in (('p50', 'median'), ('p99', '99th percentile')):
                         if times[k] > gt[k] * lim:
                             slow.append('frame time %s: %.3f %s, was %.3f (%+.0f%%, the fastest of 3 runs)' % (label, times[k], times['unit'], gt[k], (times[k] / gt[k] - 1) * 100))
