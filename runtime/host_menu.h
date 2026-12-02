@@ -343,6 +343,7 @@ static void menu_show(void) {
     f.fb = menu_px; f.fb_w = MENU_W; f.fb_h = MENU_H;
     f.cw = cw; f.ch = ch; f.w = w; f.h = h;
     f.filter = 1; f.fsr_sharp = g_fsr_sharp;   /* blended, never FSR: the text is small */
+    f.vsync = g_vsync;   /* as the game's frames: opening the menu must not switch it (nor rebuild a Vulkan swapchain) */
     gfx->present(&f);
 }
 

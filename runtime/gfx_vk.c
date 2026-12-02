@@ -318,9 +318,9 @@ static int pick_device(void) {
             fsr_possible = can_draw;
             blit_linear = (pp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
             /* the game paces itself: without vsync it does not wait for the monitor if that can be avoided (vk_pmode) */
-            uint32_t np = 0; VkPresentModeKHR pm[16]; has_mailbox = has_immediate = 0;
+            uint32_t np = 0; VkPresentModeKHR pm[8]; has_mailbox = has_immediate = 0;   /* the first 8, as before */
             vkGetPhysicalDeviceSurfacePresentModesKHR(pd[d], surf, &np, NULL);
-            if (np > 16) np = 16;
+            if (np > 8) np = 8;
             if (vkGetPhysicalDeviceSurfacePresentModesKHR(pd[d], surf, &np, pm) >= 0)
                 for (uint32_t k = 0; k < np; k++) {
                     if (pm[k] == VK_PRESENT_MODE_MAILBOX_KHR) has_mailbox = 1;
@@ -524,15 +524,15 @@ static void vk_present(const GfxFrame *f) {
     grab_ok = 0;
     if (f->cw <= 0 || f->ch <= 0) return;
     VkPresentModeKHR pm_now = vk_pmode(f->vsync);
-    static int said = -1;   /* the mode last named on stderr */
     if (pm_now != pmode) { pmode = pm_now; sc_dirty = 1; }   /* vsync changed: a new swapchain with the other mode */
-    if ((int)pmode != said) {
-        said = (int)pmode;
-        fprintf(stderr, "[video] Vulkan present mode: %s (vsync %s)\n", pmode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
-                pmode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo", f->vsync ? "on" : "off");
-    }
     if (sc_dirty || !swap || f->cw != req_w || f->ch != req_h) {
         if (!make_swapchain(f->cw, f->ch)) return;   /* minimised: nothing to show */
+    }
+    static int said_mode = -1, said_vsync = -1;   /* what stderr last said: once the swapchain with it exists */
+    if ((int)pmode != said_mode || f->vsync != said_vsync) {
+        said_mode = (int)pmode; said_vsync = f->vsync;
+        fprintf(stderr, "[video] Vulkan present mode: %s (vsync %s)\n", pmode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
+                pmode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo", f->vsync ? "on" : "off");
     }
     if (f->fb_w != pic_w || f->fb_h != pic_h) { if (!make_picture(f->fb_w, f->fb_h)) { free_picture(); return; } }
     /* the picture is placed like the OpenGL one: its offset from the bottom is (ch - h) / 2, so from the top it is the rest */

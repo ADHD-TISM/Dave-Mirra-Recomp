@@ -1762,8 +1762,8 @@ SETTINGS = [
      "off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100"),
     ("fsr_sharpness", "Video", "FSR sharpness (0-100)", "combo", ["0", "25", "50", "80", "100"], "80", None),
     ("vsync", "Video", "VSync (no tearing)", "bool", B01, "0",
-     "1 = each frame waits for the monitor's refresh, so the picture never tears (a screen that is not 60 or 120 Hz "
-     "may then stutter); 0 = frames are shown at once and can tear"),
+     "1 = frames are shown only at the monitor's refresh, so the picture never tears (where the driver has to wait "
+     "for it, a screen that is not 60 or 120 Hz may stutter); 0 = frames are shown as soon as they are ready and can tear"),
     ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["always", "after_first", "never"], "always",
      "The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every "
      "time, after_first = play them at the first start only, never = always play them"),
