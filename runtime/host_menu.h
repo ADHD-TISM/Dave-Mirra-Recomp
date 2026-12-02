@@ -545,7 +545,9 @@ static void menu_run(unsigned frame, const char *test) {
                After a scroll the row under it is another one even where the pointer has not left its screen line */
             int moved = mx >= 0 && (mx != last_mx || my != last_my);
             if (cw == last_cw && ch == last_ch && g_aspect == last_aspect && row >= 0 && moved && row != last_row) sel = row;
-            if (moved) last_row = row;   /* the row the pointer last moved over: a scroll under it does not change that */
+            /* the row the pointer last moved over: a scroll under it does not change that, a resize of the picture does
+               (the row it rests on then is the one it is over) */
+            if (moved || cw != last_cw || ch != last_ch || g_aspect != last_aspect) last_row = row;
             last_mx = mx; last_my = my; last_cw = cw; last_ch = ch; last_aspect = g_aspect;
             if ((clicks & 1) && row >= 0) { sel = row; hit |= MB_CROSS; }
             if (clicks & 2) {
