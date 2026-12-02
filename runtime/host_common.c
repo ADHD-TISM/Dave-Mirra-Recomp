@@ -348,7 +348,7 @@ static void config_write_default(const char *path) {
                "upscale = off\n"
                "fsr_sharpness = 80\n"
                "# 1 = frames are shown only at the monitor's refresh, so the picture never tears (Vulkan and OpenGL). Where the\n"
-               "# driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, sound too) and\n"
+               "# driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, with gaps in the sound) and\n"
                "# fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as\n"
                "# they are ready and can tear\n"
                "vsync = 0\n"
