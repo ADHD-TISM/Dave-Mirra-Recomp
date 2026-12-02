@@ -76,17 +76,17 @@ static const struct { int bit; const char *label, *name; } menu_ctl[16] = {
     { 10, "L1", "l1" }, { 11, "R1", "r1" }, { 8, "L2", "l2" }, { 9, "R2", "r2" }, { 1, "L3", "l3" }, { 2, "R3", "r3" },
     { 3, "Start", "start" }, { 0, "Select", "select" } };
 enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
-       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
 #define MI_IS_CTL(i) ((i) >= MI_CTL0 && (i) < MI_CTL0 + 16)
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
                                                   "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
-                                                  "Default controls" };   /* the controls rows: menu_ctl */
+                                                  "Default controls", "VSync" };   /* the controls rows: menu_ctl */
 static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0].label : menu_names[i]; }
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };
+static const int menu_page2[] = { MI_VSYNC, MI_REVERT, MI_RESET, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };
 static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
                                   MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
                                   MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
@@ -146,6 +146,7 @@ static const char *menu_value(int item, int ini) {
     case MI_FULL: return g_fullscreen ? (ini ? "1" : "on") : (ini ? "0" : "off");
     case MI_VOLUME: { static char t[8]; snprintf(t, sizeof t, ini ? "%d" : "%d%%", g_volume); return t; }
     case MI_RUMBLE: return g_rumble ? (ini ? "1" : "on") : (ini ? "0" : "off");
+    case MI_VSYNC: return g_vsync ? (ini ? "1" : "on") : (ini ? "0" : "off");
     case MI_CARD: {
         if (!menu_ncards) return "none";
         static char t[32]; snprintf(t, sizeof t, "card %d #%d", menu_cards[menu_card_at].slot + 1, menu_cards[menu_card_at].k);
@@ -162,17 +163,18 @@ static const char *menu_value(int item, int ini) {
     return "";
 }
 static const char *const menu_ini[MI_COUNT] = { [MI_SCALE] = "scale", [MI_FILTER] = "filter", [MI_ASPECT] = "aspect", [MI_FSR] = "upscale",
-                                                [MI_WIDE] = "widescreen", [MI_FULL] = "fullscreen", [MI_VOLUME] = "volume", [MI_RUMBLE] = "rumble" };
+                                                [MI_WIDE] = "widescreen", [MI_FULL] = "fullscreen", [MI_VOLUME] = "volume", [MI_RUMBLE] = "rumble",
+                                                [MI_VSYNC] = "vsync" };
 
 /* Undo changes and Reset to defaults: the menu's own settings, as a set. Undo goes back to what they were when the menu
    was opened (also after a Reset); Reset gives the values a new settings file has (config_write_default). Settings the
    menu does not show are not touched. Each one that changes is applied as its own entry would and saved at once. */
-typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; } MenuSet;
+typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; int vsync; } MenuSet;
 static void menu_get(MenuSet *s) {
     s->scale = g_gpu_scale; s->filter = g_filter; s->aspect = g_aspect; s->upscale = g_upscale; s->full = g_fullscreen;
-    s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio;
+    s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio; s->vsync = g_vsync;
 }
-static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0 };
+static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0, 0 };
 /* the controls as a set, for Undo changes (to when the menu opened) and Default controls (keymap_def, padmap_def) */
 typedef struct { int keys[16][MAXKEYS], pad[16]; } MenuCtl;
 static void menu_ctl_get(MenuCtl *c) { memcpy(c->keys, keymap, sizeof keymap); memcpy(c->pad, padmap, sizeof padmap); }
@@ -208,6 +210,7 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MENU_PUT(full, MI_FULL, set_fullscreen(s->full))
     MENU_PUT(volume, MI_VOLUME, g_volume = s->volume)
     MENU_PUT(rumble, MI_RUMBLE, g_rumble = s->rumble)
+    MENU_PUT(vsync, MI_VSYNC, g_vsync = s->vsync)
 #undef MENU_PUT
     if (n) show_settings();
     return n;
@@ -240,6 +243,7 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
         g_volume = v < 0 ? 0 : v > 100 ? 100 : v; break;
     }
     case MI_RUMBLE: g_rumble = !g_rumble; break;
+    case MI_VSYNC: g_vsync = !g_vsync; break;   /* the next frame's present picks it up (gfx_vk.c vk_pmode, plat_gl_vsync) */
     }
     show_settings();
 }

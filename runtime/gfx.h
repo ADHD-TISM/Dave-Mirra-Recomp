@@ -15,6 +15,7 @@ typedef struct {                      /* one frame to show */
     int cw, ch, w, h;                 /* the window's client size, and the size of the picture inside it */
     int filter, upscale, fsr_sharp;   /* smooth filter, FSR on or off, FSR sharpness 0..100 */
     int grab;                         /* also copy the window contents out (--shot-window): see GfxBackend.grab */
+    int vsync;                        /* 1 = wait for the monitor's refresh before showing (no tearing); 0 = show at once */
 } GfxFrame;
 
 typedef struct GfxBackend {

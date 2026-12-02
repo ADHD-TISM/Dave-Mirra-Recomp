@@ -82,6 +82,7 @@ int g_fullscreen, g_integer_scale, g_filter, g_aspect;   /* filter: 0 nearest, 1
 int g_scale_auto = 1;   /* step the internal resolution down when the machine cannot keep up */
 int g_renderer = 2;                                       /* 0 = gl, 1 = vulkan, 2 = auto (default): see host_init; a backend that cannot start falls back */
 int g_upscale, g_fsr_sharp = 80;                          /* upscale: 0 = plain, 1 = FSR 1; sharpness 0..100 */
+int g_vsync;                                              /* 1 = frames wait for the monitor's refresh (no tearing); 0 = shown at once, as before */
 static int win_w = 960, win_h = 720;                      /* window_size */
 extern int g_ws_kq; extern unsigned g_gte_rtp;
 static double ws_ratio;   /* widescreen: 0 = off, else the width/height of the picture */
@@ -187,6 +188,7 @@ int host_set_option(const char *name, const char *val) {
         return 1;
     }
     if (!_stricmp(name, "upscale")) { if (!_stricmp(val, "off")) g_upscale = 0; else if (!_stricmp(val, "fsr")) g_upscale = 1; else return 0; return 1; }
+    if (!_stricmp(name, "vsync")) { if (!strcmp(val, "0")) g_vsync = 0; else if (!strcmp(val, "1")) g_vsync = 1; else return 0; return 1; }
     if (!_stricmp(name, "fsr_sharpness")) { int v = atoi(val); if (v < 0 || v > 100) return 0; g_fsr_sharp = v; return 1; }
     if (!_stricmp(name, "integer_scale")) { g_integer_scale = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "fullscreen")) { g_fullscreen = atoi(val) != 0; return 1; }
@@ -345,6 +347,9 @@ static void config_write_default(const char *path) {
                "# off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100\n"
                "upscale = off\n"
                "fsr_sharpness = 80\n"
+               "# 1 = each frame waits for the monitor's refresh, so the picture never tears (a screen that is not 60 or 120 Hz\n"
+               "# may then stutter); 0 = frames are shown at once and can tear\n"
+               "vsync = 0\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"
                "cpu_assist = 1\n"
                "# The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every\n"
@@ -677,8 +682,8 @@ void host_crash_report(FILE *o) {
     fprintf(o, "game time: %u s (%u frames)\n", run_frames / 60, run_frames);
     fprintf(o, "guest: ra=%08x sp=%08x sr=%08x istat=%03x imask=%03x\n", cpu.r[31], cpu.r[29], cpu.sr, i_stat, i_mask);
     fprintf(o, "guest return addresses on the stack:"); print_stack(o, 0x80200000u, 24); fprintf(o, "\n");
-    fprintf(o, "display: renderer=%s gpu_gl=%d scale=%d widescreen=%.3f upscale=%d fullscreen=%d\n",
-            rname[g_renderer >= 0 && g_renderer <= 2 ? g_renderer : 2], g_gpu_gl, g_gpu_scale, ws_ratio, g_upscale, g_fullscreen);
+    fprintf(o, "display: renderer=%s gpu_gl=%d scale=%d widescreen=%.3f upscale=%d fullscreen=%d vsync=%d\n",
+            rname[g_renderer >= 0 && g_renderer <= 2 ? g_renderer : 2], g_gpu_gl, g_gpu_scale, ws_ratio, g_upscale, g_fullscreen, g_vsync);
 }
 void host_quit(void) {
     /* where the game stood when it was closed: after a freeze this is the trace that is left (the game's messages go to a
@@ -782,7 +787,7 @@ static void present(void) {
     f.on_gpu = fb_on_gpu; for (int i = 0; i < 4; i++) f.box[i] = gpu_box[i];
     f.cw = cw; f.ch = ch; f.w = w; f.h = h;
     f.filter = g_filter; f.upscale = g_upscale; f.fsr_sharp = g_fsr_sharp;
-    f.grab = want_grab;
+    f.grab = want_grab; f.vsync = g_vsync;
     gfx->present(&f);
 }
 

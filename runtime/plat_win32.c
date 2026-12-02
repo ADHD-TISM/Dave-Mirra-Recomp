@@ -364,6 +364,14 @@ void plat_surface_close(void) {
     if (wnd) { if (dc) ReleaseDC(wnd, dc); DestroyWindow(wnd); }
     wnd = NULL; dc = NULL;
 }
+typedef BOOL (WINAPI *gl_swap_fn)(int);
+static gl_swap_fn gl_swap_interval;   /* wglSwapIntervalEXT of the current context, or NULL */
+static int gl_vsync_now;              /* the swap interval it has */
+void plat_gl_vsync(int on) {
+    if (!glrc || on == gl_vsync_now) return;
+    if (!gl_swap_interval || !gl_swap_interval(on ? 1 : 0)) fprintf(stderr, "[video] OpenGL: the swap interval could not be set\n");
+    gl_vsync_now = on;   /* asked once either way */
+}
 int plat_surface_open(int kind, int w, int h, const char *title) {
     plat_surface_close();   /* a pixel format can be set on a window only once, so each attempt gets a new window */
     WNDCLASSA wc = { 0 };
@@ -391,10 +399,10 @@ int plat_surface_open(int kind, int w, int h, const char *title) {
         if (!core) { fprintf(stderr, "[video] no OpenGL 3.3 core context\n"); plat_surface_close(); return 0; }
         wglMakeCurrent(NULL, NULL); wglDeleteContext(glrc); glrc = core;
         if (!wglMakeCurrent(dc, glrc)) { plat_surface_close(); return 0; }
-        /* pacing is done by host_frame, so do not also wait for the monitor */
-        typedef BOOL (WINAPI *swap_fn)(int);
-        swap_fn swap = (swap_fn)(void *)wglGetProcAddress("wglSwapIntervalEXT");
-        if (swap) swap(0);
+        /* pacing is done by host_frame, so do not also wait for the monitor (vsync: plat_gl_vsync) */
+        gl_swap_interval = (gl_swap_fn)(void *)wglGetProcAddress("wglSwapIntervalEXT");
+        if (gl_swap_interval) gl_swap_interval(0);
+        gl_vsync_now = 0;
     } else if (kind != PLAT_SURF_SOFT && kind != PLAT_SURF_VK) { plat_surface_close(); return 0; }   /* a kind this platform does not know */
     return 1;
 }

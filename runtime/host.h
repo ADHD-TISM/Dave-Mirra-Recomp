@@ -46,6 +46,9 @@ void plat_set_fullscreen(int on, int w, int h);          /* w = 0: the desktop's
 void plat_client_size(int *w, int *h);                   /* drawable size in pixels */
 void plat_swap(void);                                    /* show the OpenGL back buffer */
 void *plat_gl_proc(const char *name);                    /* OpenGL entry point by name, NULL if missing */
+/* OpenGL: 1 = buffer swaps wait for the monitor's refresh (vsync), 0 = they do not (the state of a new context). Called
+   for every frame: it asks the driver only when the value changes */
+void plat_gl_vsync(int on);
 /* without OpenGL: draw the picture (0x00RRGGBB) as a w x h rectangle centred in the cw x ch window */
 void plat_soft_present(const uint32_t *fb, int fb_w, int fb_h, int cw, int ch, int w, int h, int smooth);
 void plat_pump(void);               /* handle window events; may call host_hotkey / host_quit */

@@ -38,6 +38,12 @@ void plat_surface_close(void) {
     if (win) { SDL_DestroyWindow(win); win = NULL; }
     if (is_vk) { SDL_Vulkan_UnloadLibrary(); is_vk = 0; }
 }
+static int gl_vsync_now;   /* the swap interval the current OpenGL context has */
+void plat_gl_vsync(int on) {
+    if (!glc || on == gl_vsync_now) return;
+    if (SDL_GL_SetSwapInterval(on ? 1 : 0) == 0) gl_vsync_now = on;
+    else { fprintf(stderr, "[video] OpenGL: the swap interval could not be set (%s)\n", SDL_GetError()); gl_vsync_now = on; }   /* asked once */
+}
 int plat_surface_open(int kind, int w, int h, const char *title) {
     plat_surface_close();
     if (kind == PLAT_SURF_GL) {
@@ -48,7 +54,7 @@ int plat_surface_open(int kind, int w, int h, const char *title) {
         win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);   /* shown by plat_surface_show */
         if (win) {
             glc = SDL_GL_CreateContext(win);
-            if (glc) { SDL_GL_SetSwapInterval(0); return 1; }   /* pacing is done by host_frame, so do not also wait for the monitor */
+            if (glc) { SDL_GL_SetSwapInterval(0); gl_vsync_now = 0; return 1; }   /* pacing is done by host_frame, so do not also wait for the monitor (vsync: plat_gl_vsync) */
         }
         fprintf(stderr, "[video] no OpenGL (%s); drawing without it\n", SDL_GetError());
         plat_surface_close();

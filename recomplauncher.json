@@ -97,6 +97,15 @@
       ]
     },
     {
+      "id": "vsync", "label": "VSync", "in": "args", "group": "Picture",
+      "help": "On: each frame waits for the monitor's refresh, so the picture never tears. A screen that is not 60 or 120 Hz may stutter.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Off", "args": ["--set", "vsync=0"] },
+        { "label": "On", "args": ["--set", "vsync=1"] }
+      ]
+    },
+    {
       "id": "fullscreen", "label": "Window mode", "in": "args", "group": "Picture",
       "choices": [
         { "label": "Game's option", "args": [] },

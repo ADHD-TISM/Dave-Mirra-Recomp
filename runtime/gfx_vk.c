@@ -26,6 +26,13 @@ static PFN_vkGetInstanceProcAddr gipa;
 static VkSurfaceKHR surf; static VkDebugUtilsMessengerEXT msgr; static PFN_vkDestroyDebugUtilsMessengerEXT destroy_msgr;
 static VkSwapchainKHR swap; static VkImage simg[MAX_IMAGES]; static VkSemaphore rel[MAX_IMAGES]; static uint32_t nimg;
 static VkFormat sfmt; static VkExtent2D sext; static int req_w, req_h, sc_dirty;   /* req_*: the client size the swapchain was asked for */ static VkPresentModeKHR pmode;
+static int has_mailbox, has_immediate;   /* present modes the chosen device offers for the window (FIFO is always there) */
+/* the present mode for vsync on or off. Off: IMMEDIATE (never waits, can tear), else MAILBOX, else FIFO, as before the
+   setting existed. On: MAILBOX (never tears and never waits: the newest frame is shown at the refresh), else FIFO (waits) */
+static VkPresentModeKHR vk_pmode(int vsync) {
+    if (vsync) return has_mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    return has_immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR : has_mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+}
 static int blit_linear;                                 /* the picture format can be filtered linearly in a blit */
 static VkCommandBuffer cb; static VkSemaphore acq; static VkFence fence;
 static VkImage pic; static VkDeviceMemory pic_mem; static VkImageView pic_view; static int pic_w, pic_h;   /* the CPU picture, on the device */
@@ -310,13 +317,16 @@ static int pick_device(void) {
             best = score; vkc.phys = pd[d]; best_q = (uint32_t)fam; best_fmt = fmt;
             fsr_possible = can_draw;
             blit_linear = (pp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
-            uint32_t np = 0; VkPresentModeKHR pm[8]; best_pm = VK_PRESENT_MODE_FIFO_KHR;   /* the game paces itself: do not wait for the monitor if that can be avoided */
+            /* the game paces itself: without vsync it does not wait for the monitor if that can be avoided (vk_pmode) */
+            uint32_t np = 0; VkPresentModeKHR pm[16]; has_mailbox = has_immediate = 0;
             vkGetPhysicalDeviceSurfacePresentModesKHR(pd[d], surf, &np, NULL);
-            if (np > 8) np = 8;
-            if (vkGetPhysicalDeviceSurfacePresentModesKHR(pd[d], surf, &np, pm) >= 0) {
-                for (uint32_t k = 0; k < np; k++) if (pm[k] == VK_PRESENT_MODE_MAILBOX_KHR && best_pm == VK_PRESENT_MODE_FIFO_KHR) best_pm = pm[k];
-                for (uint32_t k = 0; k < np; k++) if (pm[k] == VK_PRESENT_MODE_IMMEDIATE_KHR) best_pm = pm[k];
-            }
+            if (np > 16) np = 16;
+            if (vkGetPhysicalDeviceSurfacePresentModesKHR(pd[d], surf, &np, pm) >= 0)
+                for (uint32_t k = 0; k < np; k++) {
+                    if (pm[k] == VK_PRESENT_MODE_MAILBOX_KHR) has_mailbox = 1;
+                    if (pm[k] == VK_PRESENT_MODE_IMMEDIATE_KHR) has_immediate = 1;
+                }
+            best_pm = vk_pmode(0);
             fprintf(stderr, "[video] Vulkan: %s\n", pr.deviceName);
         }
     }
@@ -513,6 +523,14 @@ static void recover_sync(void) {
 static void vk_present(const GfxFrame *f) {
     grab_ok = 0;
     if (f->cw <= 0 || f->ch <= 0) return;
+    VkPresentModeKHR pm_now = vk_pmode(f->vsync);
+    static int said = -1;   /* the mode last named on stderr */
+    if (pm_now != pmode) { pmode = pm_now; sc_dirty = 1; }   /* vsync changed: a new swapchain with the other mode */
+    if ((int)pmode != said) {
+        said = (int)pmode;
+        fprintf(stderr, "[video] Vulkan present mode: %s (vsync %s)\n", pmode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
+                pmode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo", f->vsync ? "on" : "off");
+    }
     if (sc_dirty || !swap || f->cw != req_w || f->ch != req_h) {
         if (!make_swapchain(f->cw, f->ch)) return;   /* minimised: nothing to show */
     }

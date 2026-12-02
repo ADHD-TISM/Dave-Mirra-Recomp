@@ -265,7 +265,7 @@ static int gfx_gl_init(int w, int h, const char *title) {
     plat_surface_show();
     return 1;
 }
-static void gfx_gl_present(const GfxFrame *f) { gl_present(f); }
+static void gfx_gl_present(const GfxFrame *f) { plat_gl_vsync(f->vsync); gl_present(f); }
 static const u32 *gfx_gl_grab(int *w, int *h) { if (!grab_ok) return NULL; grab_ok = 0; *w = grab_w; *h = grab_h; return grab; }   /* one-shot */
 
 const GfxBackend gfx_gl_backend = {
