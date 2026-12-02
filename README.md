@@ -104,8 +104,9 @@ buttons do only this; they go back to their game buttons once it is closed.
 The first run writes `dmrecomp.ini` in the working directory. Its defaults give
 the original console picture; delete the file to get them back.
 
-The file's `config_version` line says which layout it has (2 now; a file without the line, from v1.2.6 or before, is 1).
-The game updates an older file at start: it first copies it to `dmrecomp.ini.v1.bak` (kept if it is already there), then
+The file's `config_version` line says which layout it has (3 now; a file without the line, from v1.2.6 or before, is 1).
+The game updates an older file at start: it first copies it to `dmrecomp.ini.v<old number>.bak` (kept if it is already
+there; if no copy can be made, the file is left as it is), then
 changes what the new layout needs and writes the new number. A file from a newer build is read as it is and never
 rewritten by the update. A number setting in the file that is out of range (`scale`, `volume`, `fsr_sharpness`,
 `window_size`, `fullscreen_size`, `stick_deadzone`) is used as the nearest value the game takes, stderr says so, and
@@ -128,11 +129,11 @@ wider). `--set` takes only valid values.
 | `upscale` | `off`, `fsr` AMD FidelityFX Super Resolution 1 | F9 |
 | `fsr_sharpness` | `0`-`100`, how much sharpening FSR adds | |
 | `cpu_assist` | `1` hold 30 fps, `0` console timing | |
-| `skip_intro` | `after_first` (default) plays the three movies shown when the game starts (about 2 minutes 20 seconds) at the first start only, then sets `intro_seen = 1` (set it to `0` to see them again); `always` skips them every time by pressing Start for you while they play; `never` shows them. Files from before `config_version` 3 said `1` (now `after_first` with `intro_seen = 1`, so nothing changes for them) or `0` (now `never`). It switches itself off 5 seconds after the last of them, so a movie watched later from the menus should play (by design; none was watched to check), and a run with `--auto-start` or a button script is left alone. Checked with both games on Windows by timed runs, not by hand and not on the Linux build | |
+| `skip_intro` | `always` (default) skips the three movies shown when the game starts (about 2 minutes 20 seconds) every time, by pressing Start for you while they play; `after_first` plays them at the first start only, then sets `intro_seen = 1` (set it to `0` to see them again); `never` shows them. Files from before `config_version` 3 said `1` (now `always`) or `0` (now `never`), so nothing changes for them. It switches itself off 5 seconds after the last of them, so a movie watched later from the menus should play (by design; none was watched to check), and a run with `--auto-start` or a button script is left alone. Checked with both games on Windows by timed runs, not by hand and not on the Linux build | |
 | `reverb` | `1` console echo effect, `0` dry | |
 | `dualshock` | `1` DualShock (sticks, rumble), `0` plain digital pad | |
 | `rumble` | `1`, `0` | |
-| `stick_deadzone` | `0` to `50` (percent, default `10`): stick travel from the centre that reads as centred | |
+| `stick_deadzone` | `0` to `50` (percent, default `0`, off): stick travel from the centre that reads as centred | |
 | `tap_hold` | `1` (default) a key tap shorter than a frame still counts, and each key press reaches the game for 4 frames at least, with 4 frames let go before the next (the game reads its pad only every second or third frame); `0` the keys go to the game exactly as they are held, as before | |
 | `volume` | `0` to `100` (percent) | in the menu while playing, in steps of 10 |
 | `player2` | `1` a second gamepad is player 2, `0` off | |
@@ -186,18 +187,22 @@ left stick acts as the d-pad.
 
 PlayStation, Switch and other gamepads that XInput does not see work on Windows
 when `SDL2.dll` (SDL 2.0.12 or later, 64-bit) is in the game's own folder; a copy
-anywhere else is not used. The launcher puts it there after each build: SDL's own
-2.30.9 build from github.com/libsdl-org/SDL (checksum pinned, about 0.6 MB),
-with `README-SDL.txt`, which SDL asks to go with it (zlib licence). If that
-download fails, the build still finishes, and the log says so. The log then says `[pad] SDL2 loaded`, and `[pad] found
+anywhere else is not used. The launcher downloads SDL's own 2.30.9 build from
+github.com/libsdl-org/SDL (checksum pinned, about 0.6 MB) only during setup, when
+you accept the downloads, and puts it beside the game after each build, with
+`README-SDL.txt`, which SDL asks to go with it (zlib licence). A build never
+downloads: without the downloaded copy it finishes without SDL, and the log says
+so. An `SDL2.dll` beside the game that is not that build is removed before the
+game starts; if it cannot be removed, the game is not started. The log then says `[pad] SDL2 loaded`, and `[pad] found
 ...` for each such pad. An XInput pad keeps its player number; SDL pads take the
 players that are left, in the order they were plugged in. Xbox pads are always
 read through XInput, so none is counted twice. Without the DLL, only XInput pads
 are used, as before.
 
-`stick_deadzone` (percent, 0 to 50, default 10) is how far a stick can move from
-the centre and still read as centred. Raise it if the bike drifts with the
-stick let go. Past the deadzone the stick still reaches full travel, corners
+`stick_deadzone` (percent, 0 to 50, default 0) is how far a stick can move from
+the centre and still read as centred. At 0 the stick values reach the game as
+the pad gives them, as before. Raise it (10 is a good start) if the bike drifts
+with the stick let go. Past the deadzone the stick still reaches full travel, corners
 included.
 
 Memory card slots 1 and 2 are `memcard1.mcd` and `memcard2.mcd` (standard
@@ -209,8 +214,12 @@ Each card write goes to `memcard1.mcd.tmp` first, is flushed to the disk, and
 then replaces the card in one step, so a crash or power cut leaves the old card
 or the new one, never a mix. Before the first write of each run, the card as it
 was is kept as `memcard1.mcd.bak1`; older backups move to `.bak2` and `.bak3`,
-and the oldest is dropped. A run that leaves the card as `.bak1` already has it
-makes no new backup. To undo a bad save, close the game and copy `.bak1` (or
+and the oldest is dropped. A run whose card matches `.bak1` already makes no new
+backup. If a backup file is held open by another program, the card waits as
+`.bak1.new` (put in place later), or is kept as `.kept1`, `.kept2`, ... instead.
+A restore from the in-game menu copies the chosen backup to `.restoring1` (or
+`.restoring2`, ...) first; that copy stays if the restore fails, and the log says
+where it is. To undo a bad save, close the game and copy `.bak1` (or
 `.bak2`, `.bak3`) over `memcard1.mcd`.
 
 Not available: save states (recompiled code runs on the host call stack, which
@@ -344,7 +353,8 @@ the game showed in the last second).
 - `tools/regen.py` (`regen.sh`) — regenerates `gen/` for the main EXE, both overlays and the movie player, from a game profile.
 - `tools/iterate.sh` — runs the game (in `testrun/`, apart from your saves and settings) and adds any missing function entry to `extra_<module>.txt`.
 - `tools/sweep.py` — coverage sweep: scripted runs through every mode, level and menu, each under `iterate.sh`. Works for either game (the one `gen/` was built for). `--card FILE --unlocked` plays each level unlocked on a save, `--probe MODE` writes a contact sheet of the level list; see its header.
-- `tools/golden.py` — picture regression check. `record` runs 4 fixed scenarios (boot, menus, a ride, the ride at 16:9) and keeps chosen frames under `testrun/golden/`; `check` runs them again and exits 1 when a frame differs, with the new frame and a red difference picture in `testrun/golden-diff/`. Runs start in an empty folder with default settings, so they repeat exactly. `--renderer gl|vulkan --window` compares what each renderer puts in the window; goldens are kept per renderer. Each run also measures the game thread's work per frame (processor cycles on Windows, CPU time elsewhere; median and 99th percentile over 60-frame blocks, from `--stats`); `check` reports SLOWER and exits 1 when either grew by more than `--time-tolerance` percent (default 25; `--no-timing` skips it), after running the scenario up to 2 more times and keeping the fastest. Between runs of one build the numbers vary by up to about 30%, so this catches large slowdowns only. They depend on the machine: record and check on the same one. The frames are not committed (`*.png` is ignored): record them from a known-good build first. Needs only Python 3.
+- `tools/cardtest.py` — memory card backup check (Windows): `python tools/cardtest.py <C compiler>` builds the backup helpers cut from `runtime/bios.c` with real files, one held open as another program would, and prints ALL PASS.
+- `tools/golden.py` — picture regression check. `record` runs 5 fixed scenarios (boot, menus, a ride, the ride at 16:9 and at 32:9) and keeps chosen frames under `testrun/golden/`; `check` runs them again and exits 1 when a frame differs, with the new frame and a red difference picture in `testrun/golden-diff/`. Runs start in an empty folder with default settings, so they repeat exactly. `--renderer gl|vulkan --window` compares what each renderer puts in the window; goldens are kept per renderer. Each run also measures the game thread's work per frame (processor cycles on Windows, CPU time elsewhere; median and 99th percentile over 60-frame blocks, from `--stats`); `check` reports SLOWER and exits 1 when either grew by more than `--time-tolerance` percent (default 25; `--no-timing` skips it), after running the scenario up to 2 more times and keeping the fastest. Between runs of one build the numbers vary by up to about 30%, so this catches large slowdowns only. They depend on the machine: record and check on the same one. The frames are not committed (`*.png` is ignored): record them from a known-good build first. Needs only Python 3.
 - `tools/package.sh` — disc image to ready-to-run folder.
 - `games/` — one profile and one set of `extra_*.txt` entry-point lists (function pointers, setjmp targets the static analysis can't find) per game.
 - `runtime/` — CPU glue and scheduler, HLE BIOS, GPU (software), GTE, CD-ROM, MDEC, SPU, and the host: `host_common.c` (settings, input mapping, presentation, pacing) on top of one platform file, `plat_win32.c` or `plat_sdl.c` (`host.h` is the interface between them).

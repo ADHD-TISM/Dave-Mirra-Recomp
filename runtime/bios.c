@@ -396,7 +396,6 @@ static int mc_read_image(const char *path, u8 *buf) {   /* 1 = a 128 KB card ima
     size_t n = fread(buf, 1, MC_SIZE, f); int more = fgetc(f) != EOF; fclose(f);
     return n == MC_SIZE && !more && buf[0] == 'M' && buf[1] == 'C';
 }
-#include <sys/stat.h>
 /* backup k (1..MC_BACKUPS) of card slot (0 or 1): 1 when it is there and is a card image; *when = its time */
 int host_card_backup(int slot, int k, long long *when) {
     static u8 buf[MC_SIZE];

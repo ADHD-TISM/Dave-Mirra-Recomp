@@ -18,6 +18,8 @@ run.log
 *.mcd.tmp
 *.mcd.bak*
 *.mcd.bad*
+*.mcd.kept*
+*.mcd.restoring*
 dmrecomp.ini
 testrun/
 dist/

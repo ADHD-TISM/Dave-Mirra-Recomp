@@ -544,7 +544,8 @@ static void poll_input(void) {
     }
     turbo = key(key_turbo);
     static int hot_down[6];   /* a display key acts once when it goes down */
-    for (int i = 0; i < 6; i++) { int d = key(hotkeys[i]); if (d && !hot_down[i]) host_hotkey(i); hot_down[i] = d; }    int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
+    for (int i = 0; i < 6; i++) { int d = key(hotkeys[i]); if (d && !hot_down[i]) host_hotkey(i); hot_down[i] = d; }
+    int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
     mouse_input(&b[0]);
     /* looking for a controller that is not there is slow, so only retry once a second */
     int look = (probe++ % 60) == 0;

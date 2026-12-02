@@ -81,6 +81,7 @@ static struct {
     void (__cdecl *update)(void);
     int (__cdecl *rumble)(SDLPad *, uint16_t, uint16_t, unsigned);
     const char *(__cdecl *name)(SDLPad *);
+    void (__cdecl *flush_events)(unsigned, unsigned);
 } sdl;
 static int sdl_on;
 static SDLPad *sdl_pads[2];      /* SDL pads in the order they were found; a pad that is unplugged leaves its place */
@@ -97,7 +98,7 @@ static void sdl_load(void) {
     static const char *names[] = { "SDL_InitSubSystem", "SDL_SetHint", "SDL_NumJoysticks", "SDL_IsGameController",
         "SDL_GameControllerTypeForIndex", "SDL_JoystickGetDeviceInstanceID", "SDL_GameControllerOpen", "SDL_GameControllerClose",
         "SDL_GameControllerGetAttached", "SDL_GameControllerGetJoystick", "SDL_JoystickInstanceID", "SDL_GameControllerGetButton",
-        "SDL_GameControllerGetAxis", "SDL_GameControllerUpdate", "SDL_GameControllerRumble", "SDL_GameControllerName" };
+        "SDL_GameControllerGetAxis", "SDL_GameControllerUpdate", "SDL_GameControllerRumble", "SDL_GameControllerName", "SDL_FlushEvents" };
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         if (!(f[i] = (void *)GetProcAddress(m, names[i]))) {   /* older than SDL 2.0.12 */
             fprintf(stderr, "[pad] %s has no %s (SDL 2.0.12 or later is needed); PlayStation and other pads are not used\n", path, names[i]);
@@ -106,12 +107,14 @@ static void sdl_load(void) {
     sdl.set_hint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");   /* read without the focus too, as XInput is */
     sdl.set_hint("SDL_XINPUT_ENABLED", "0");                     /* XInput pads are read directly */
     sdl.set_hint("SDL_JOYSTICK_HIDAPI_XBOX", "0");
+    sdl.set_hint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");   /* by position (sdl_read): a Switch pad's B is Cross */
     if (sdl.init(0x2000 /* SDL_INIT_GAMECONTROLLER */) != 0) { fprintf(stderr, "[pad] SDL2 could not start its gamepad support\n"); return; }
     sdl_on = 1;
     fprintf(stderr, "[pad] SDL2 loaded from %s: PlayStation, Switch and other gamepads can be used\n", path);
 }
 static void sdl_scan(void) {   /* open pads that came in, drop pads that went */
     sdl.update();
+    sdl.flush_events(0, 0xFFFF);   /* the pads are read directly: their events are dropped, not left to fill SDL's queue */
     for (int i = 0; i < 2; i++)
         if (sdl_pads[i] && !sdl.attached(sdl_pads[i])) { sdl.close(sdl_pads[i]); sdl_pads[i] = NULL; }
     int count = sdl.num();
@@ -144,7 +147,11 @@ static int sdl_read(int k, HostPad *p) {
 int plat_pad(int n, HostPad *p) {
     XState s;
     if (n < 0 || n > 1) return 0;
-    xi_connected[n] = xinput_get && xinput_get((DWORD)n, &s) == 0;
+    /* a player on an SDL pad asks XInput only once a second: an empty XInput slot is slow to ask (host_common.c) */
+    static unsigned xi_wait[2]; static int on_sdl[2];
+    if (on_sdl[n] && xi_wait[n]++ % 60) xi_connected[n] = 0;
+    else xi_connected[n] = xinput_get && xinput_get((DWORD)n, &s) == 0;
+    on_sdl[n] = 0;
     if (xi_connected[n]) {
         sdl_player[n] = -1;
         p->buttons = s.pad.buttons; p->lt = s.pad.lt; p->rt = s.pad.rt;
@@ -159,7 +166,7 @@ int plat_pad(int n, HostPad *p) {
     for (int k = 0; k < 2; k++) {
         if (!sdl_pads[k]) continue;
         if (skip) { skip--; continue; }
-        if (sdl_read(k, p)) { sdl_player[n] = k; return 1; }
+        if (sdl_read(k, p)) { sdl_player[n] = k; on_sdl[n] = 1; return 1; }
     }
     return 0;
 }

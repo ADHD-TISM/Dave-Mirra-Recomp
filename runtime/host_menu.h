@@ -119,6 +119,7 @@ static void menu_store_pad(int bit) {
 /* Card backup: the backups there are (bios.c keeps 3 per card), chosen with Left / Right, restored with Cross twice */
 int host_card_backup(int slot, int k, long long *when); int host_card_restore(int slot, int k); const char *host_card_path(int slot);
 static struct { int slot, k; long long when; } menu_cards[6]; static int menu_ncards, menu_card_at, menu_card_armed;
+static double menu_card_armed_at;   /* when the restore question was asked (plat_now_ms) */
 static void menu_cards_scan(void) {
     menu_ncards = 0; menu_card_at = 0; menu_card_armed = 0;
     for (int s = 0; s < 2; s++) for (int k = 1; k <= 3; k++) {
@@ -582,8 +583,9 @@ static void menu_run(unsigned frame, const char *test) {
         if (sel == MI_CARD && (hit & (MB_CROSS | MB_START))) {
             int s = menu_cards[menu_card_at].slot, k = menu_cards[menu_card_at].k;
             if (!menu_ncards) snprintf(menu_note, sizeof menu_note, "No backups yet: one is made when the game saves.");
-            else if (!menu_card_armed) {   /* at most 56 characters (menu_draw) */
-                menu_card_armed = 1;
+            else if (!menu_card_armed || (!test && plat_now_ms() - menu_card_armed_at < 500)) {   /* at most 56 characters (menu_draw) */
+                /* a confirm within half a second of the question (the second click of a double click) only asks again */
+                menu_card_armed = 1; menu_card_armed_at = plat_now_ms();
                 snprintf(menu_note, sizeof menu_note, "Cross again: card %d gets backup #%d, the game closes.", s + 1, k);
             } else if (host_card_restore(s, k)) { quit = 1; break; }   /* the next start loads it */
             else {   /* a failed restore may have moved the backups down part way: the list is read again, so a retry
