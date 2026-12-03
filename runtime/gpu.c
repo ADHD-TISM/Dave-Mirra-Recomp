@@ -211,7 +211,8 @@ static void hi_flush(void) {
             p = *e ? e + 1 : e;
         }
         while (ok < n && ok < most && worker_start(ok)) ok++;
-        if (ok < n) fprintf(stderr, "[gpu] %d of %d drawing threads could be started%s\n", ok, n, ok ? "" : "; the game thread draws the 2x / 4x picture itself");
+        if (ok < n) fprintf(stderr, "[gpu] %d of %d drawing threads could be started%s%s\n", ok, n,
+                            ok ? "" : "; the game thread draws the 2x / 4x picture itself", ok >= most ? " (DMRECOMP_GFX_TEST)" : "");
         n_workers = ok ? ok : -1;   /* -1: none, drawn here */
     }
     if (n_workers < 0) hi_run(0, 1);

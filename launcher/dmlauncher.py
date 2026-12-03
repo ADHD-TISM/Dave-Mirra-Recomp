@@ -3228,7 +3228,7 @@ def gui(root_dir, pinned=False, notice=None):
         flush_settings()
         try:
             play(P, C, C.get("disc"), log)
-        except (Fail, OSError) as e:   # OSError: a file step before the start (log, copy) failed; a message, not a crash
+        except (Fail, OSError) as e:   # OSError: a file step before the start (saves copy, disc image read / CHD write-out); a message, not a crash
             messagebox.showerror("Play", str(e))
             return
         if close_var.get():

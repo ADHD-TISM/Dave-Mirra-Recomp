@@ -743,6 +743,39 @@ def watch_or_job():
               and not [n for n in os.listdir(P.data) if n.endswith(".new")], open(top).read()[:40])
         check("run: a game that does not start is a Play message naming it", "could not start the game" in failed
               and "not a valid program" in failed, failed)
+        # the launcher's own log handle fails to close after a good start: the game still counts as started (its exit
+        # code, not "not started") and is still tied to the launcher
+        real_fdopen = dml.os.fdopen
+        made, closed = [], []
+        class BadClose:   # only the run log (the first file play() opens this way); its close fails once it closed
+            def __init__(self, f):
+                self.f = f
+            def __getattr__(self, k):
+                return getattr(self.f, k)
+            def close(self):
+                self.f.close()
+                closed.append(1)
+                raise OSError(5, "the log could not be closed")
+        def fdopen_once(*a, **kw):
+            f = real_fdopen(*a, **kw)
+            if made:
+                return f
+            made.append(1)
+            return BadClose(f)
+        dml.os.fdopen = fdopen_once
+        dml.ONE_FOLDER = True
+        seen.clear(); calls = []; rc = "raised"
+        dml.end_with_us = lambda proc: calls.append(proc) or 0x7FFFFFF3
+        try:
+            rc = dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
+        except (dml.Fail, OSError) as e:
+            rc = "raised: %s" % e
+        finally:
+            dml.os.fdopen = real_fdopen
+            dml.ONE_FOLDER = False
+            let_go()   # a play() that ended early never reached running(): the stand-in's copy of the handle goes here
+        check("run: a log that cannot be closed after a good start: the game counts as started and is tied",
+              rc == 0 and len(calls) == 1 and closed == [1], "rc %r, job %r, close failed %r" % (rc, len(calls), len(closed)))
         # a disk where a second name cannot be made: the last report stays during the run, then the copy replaces it
         os.remove(top); open(top, "w").write("an older run\n")
         real_link = dml.os.link

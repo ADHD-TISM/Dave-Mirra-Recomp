@@ -254,7 +254,12 @@ no regressions against it (phases 1 and 3 change the OpenGL code on purpose; the
    takes such a device. This changes what phase 6 recorded for Linux under WSL 2, where `auto` had used lavapipe: after the
    change, with lavapipe the only Vulkan device, `auto` says so and uses OpenGL in both games (Freestyle BMX: 57 of 57 shots
    identical to its `renderer = gl` run and to the Windows one), and `vulkan` uses lavapipe. The test hook has two more
-   values: `software` makes every Vulkan device count as the CPU type, and `nopad` makes the game not read gamepads. Checked
+   values: `software` makes every Vulkan device count as the CPU type, and `nopad` makes the game not read gamepads. (Added
+   3 Dec: `workersN` starts only the first N of the CPU renderer's 2x / 4x drawing threads, as if the next one could not be
+   set up, and when that limit stops the start its `[gpu]` line ends in `(DMRECOMP_GFX_TEST)` (a limit at or above the
+   number of threads changes nothing and prints nothing); `workers0` makes the game thread draw it all. Unlike the
+   other values it counts only as a whole comma-separated entry. Freestyle BMX golden-route shots at 2x and 4x were
+   identical with all 8, 3, 2 and 0 threads, 28 of 28 each.) Checked
    on the Radeon with no ini file and no renderer setting, ten runs side by side: both games print `[video] renderer = auto:
    using Vulkan` and give the shots of their `renderer = gl` runs (Freestyle BMX 83 of 83, Maximum Remix 95 of 95); with
    `noloader` Freestyle BMX goes to OpenGL and gives them too (82 of 82); with `software` it prints that the devices draw on
