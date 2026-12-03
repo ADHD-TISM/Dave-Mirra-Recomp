@@ -54,8 +54,9 @@ static void init_unr(void) {
 static s64 A(int i, s64 v) {
     if (v > 0x7ffffffffffLL) flag |= 1u << (31 - i);
     else if (v < -0x80000000000LL) flag |= 1u << (28 - i);
-    return (v << 20) >> 20;
+    return (s64)((u64)v << 20) >> 20;   /* wrap to 44 bits; the left shift unsigned (a negative one is undefined in C) */
 }
+/* the x << 12 of the hardware's sums is written x * 4096 below: the same value, defined for negative x too */
 static s32 LmB(int i, s32 v, int lm) {
     s32 lo = lm ? 0 : -0x8000;
     if (v < lo) { flag |= 1u << (25 - i); return lo; }
@@ -224,9 +225,9 @@ unsigned g_gte_rtp;   /* projections done; the host uses it to tell 3D frames fr
 static void rtp(int v, int sh, int lm, int last) {
     g_gte_rtp++;
     s64 x = VX(v), y = VY(v), z = VZ(v);
-    s64 m1 = ((s64)TR(0) << 12) + M(0, 0, 0) * x + M(0, 0, 1) * y + M(0, 0, 2) * z;
-    s64 m2 = ((s64)TR(1) << 12) + M(0, 1, 0) * x + M(0, 1, 1) * y + M(0, 1, 2) * z;
-    s64 m3 = ((s64)TR(2) << 12) + M(0, 2, 0) * x + M(0, 2, 1) * y + M(0, 2, 2) * z;
+    s64 m1 = ((s64)TR(0) * 4096) + M(0, 0, 0) * x + M(0, 0, 1) * y + M(0, 0, 2) * z;
+    s64 m2 = ((s64)TR(1) * 4096) + M(0, 1, 0) * x + M(0, 1, 1) * y + M(0, 1, 2) * z;
+    s64 m3 = ((s64)TR(2) * 4096) + M(0, 2, 0) * x + M(0, 2, 1) * y + M(0, 2, 2) * z;
     mac123(m1, m2, m3, sh);
     IR1 = LmB(1, MAC1, lm); IR2 = LmB(2, MAC2, lm);
     /* IR3 flag uses the unshifted value >> 12 */
@@ -289,9 +290,9 @@ static void mvmva(u32 op, int sh, int lm) {
     for (int i = 0; i < 3; i++) {
         if (cv == 2) {
             /* hardware bug: far-colour vector only affects flags */
-            LmB(i + 1, (s32)(A(i + 1, (t[i] << 12) + mm[i][0] * x) >> sh), 0);
+            LmB(i + 1, (s32)(A(i + 1, (t[i] * 4096) + mm[i][0] * x) >> sh), 0);
             res[i] = mm[i][1] * y + mm[i][2] * z;
-        } else res[i] = (t[i] << 12) + mm[i][0] * x + mm[i][1] * y + mm[i][2] * z;
+        } else res[i] = (t[i] * 4096) + mm[i][0] * x + mm[i][1] * y + mm[i][2] * z;
     }
     mac123(res[0], res[1], res[2], sh);
     ir123(lm);
@@ -307,23 +308,23 @@ static void normal_light(int v, int sh, int lm) {
 }
 static void color_matrix(int sh, int lm) {
     s64 a = IR1, b = IR2, cc = IR3;
-    mac123(((s64)BK(0) << 12) + M(2, 0, 0) * a + M(2, 0, 1) * b + M(2, 0, 2) * cc,
-           ((s64)BK(1) << 12) + M(2, 1, 0) * a + M(2, 1, 1) * b + M(2, 1, 2) * cc,
-           ((s64)BK(2) << 12) + M(2, 2, 0) * a + M(2, 2, 1) * b + M(2, 2, 2) * cc, sh);
+    mac123(((s64)BK(0) * 4096) + M(2, 0, 0) * a + M(2, 0, 1) * b + M(2, 0, 2) * cc,
+           ((s64)BK(1) * 4096) + M(2, 1, 0) * a + M(2, 1, 1) * b + M(2, 1, 2) * cc,
+           ((s64)BK(2) * 4096) + M(2, 2, 0) * a + M(2, 2, 1) * b + M(2, 2, 2) * cc, sh);
     ir123(lm);
 }
 /* interpolate MAC (given as pre-shift 'base' values) towards far colour by IR0 */
 static void depth_cue(s64 b1, s64 b2, s64 b3, int sh, int lm) {
-    s32 t1 = LmB(1, (s32)(A(1, ((s64)FC(0) << 12) - b1) >> sh), 0);
-    s32 t2 = LmB(2, (s32)(A(2, ((s64)FC(1) << 12) - b2) >> sh), 0);
-    s32 t3 = LmB(3, (s32)(A(3, ((s64)FC(2) << 12) - b3) >> sh), 0);
+    s32 t1 = LmB(1, (s32)(A(1, ((s64)FC(0) * 4096) - b1) >> sh), 0);
+    s32 t2 = LmB(2, (s32)(A(2, ((s64)FC(1) * 4096) - b2) >> sh), 0);
+    s32 t3 = LmB(3, (s32)(A(3, ((s64)FC(2) * 4096) - b3) >> sh), 0);
     mac123(b1 + (s64)IR0 * t1, b2 + (s64)IR0 * t2, b3 + (s64)IR0 * t3, sh);
     ir123(lm);
     push_color();
 }
 static void color_mul(int sh, int lm, int cue) {
     s64 r = (u32)RGBC & 0xff, g = ((u32)RGBC >> 8) & 0xff, b = ((u32)RGBC >> 16) & 0xff;
-    s64 b1 = (r * IR1) << 4, b2 = (g * IR2) << 4, b3 = (b * IR3) << 4;
+    s64 b1 = (r * IR1) * 16, b2 = (g * IR2) * 16, b3 = (b * IR3) * 16;
     if (cue) { depth_cue(b1, b2, b3, sh, lm); return; }
     mac123(b1, b2, b3, sh); ir123(lm); push_color();
 }
@@ -364,7 +365,7 @@ void gte_cmd(u32 op) {
         }
         break;
     }
-    case 0x11: depth_cue((s64)IR1 << 12, (s64)IR2 << 12, (s64)IR3 << 12, sh, lm); break;
+    case 0x11: depth_cue((s64)IR1 * 4096, (s64)IR2 * 4096, (s64)IR3 * 4096, sh, lm); break;
     case 0x12: mvmva(op, sh, lm); break;
     case 0x13: normal_light(0, sh, lm); color_matrix(sh, lm); color_mul(sh, lm, 1); break;
     case 0x16: for (int v = 0; v < 3; v++) { normal_light(v, sh, lm); color_matrix(sh, lm); color_mul(sh, lm, 1); } break;
@@ -380,8 +381,8 @@ void gte_cmd(u32 op) {
     case 0x2e: { s64 v = F((s64)ZSF4 * (SZ(0) + SZ(1) + SZ(2) + SZ(3))); MAC0 = (s32)v; OTZ = LmD(v >> 12); break; }
     case 0x3d: mac123((s64)IR0 * IR1, (s64)IR0 * IR2, (s64)IR0 * IR3, sh); ir123(lm); push_color(); break;
     case 0x3e:
-        mac123(((s64)MAC1 << sh) + (s64)IR0 * IR1, ((s64)MAC2 << sh) + (s64)IR0 * IR2,
-               ((s64)MAC3 << sh) + (s64)IR0 * IR3, sh);
+        mac123((s64)MAC1 * ((s64)1 << sh) + (s64)IR0 * IR1, (s64)MAC2 * ((s64)1 << sh) + (s64)IR0 * IR2,
+               (s64)MAC3 * ((s64)1 << sh) + (s64)IR0 * IR3, sh);
         ir123(lm); push_color(); break;
     default: break;
     }

@@ -164,8 +164,9 @@ static void rev_step(s32 in_l, s32 in_r) {
     t = rev_rd(mLDIFF, -2); rev_wr(mLDIFF, ((lin + (rev_rd(dRDIFF, 0) * wall >> 15) - t) * iir >> 15) + t);
     t = rev_rd(mRDIFF, -2); rev_wr(mRDIFF, ((rin + (rev_rd(dLDIFF, 0) * wall >> 15) - t) * iir >> 15) + t);
     /* early echo */
-    s32 l = (VOLR(vCOMB1) * rev_rd(mLCOMB1, 0) + VOLR(vCOMB2) * rev_rd(mLCOMB2, 0) + VOLR(vCOMB3) * rev_rd(mLCOMB3, 0) + VOLR(vCOMB4) * rev_rd(mLCOMB4, 0)) >> 15;
-    s32 r = (VOLR(vCOMB1) * rev_rd(mRCOMB1, 0) + VOLR(vCOMB2) * rev_rd(mRCOMB2, 0) + VOLR(vCOMB3) * rev_rd(mRCOMB3, 0) + VOLR(vCOMB4) * rev_rd(mRCOMB4, 0)) >> 15;
+    /* 64-bit sums: four 16x16-bit products can pass 32 bits */
+    s32 l = (s32)(((s64)VOLR(vCOMB1) * rev_rd(mLCOMB1, 0) + (s64)VOLR(vCOMB2) * rev_rd(mLCOMB2, 0) + (s64)VOLR(vCOMB3) * rev_rd(mLCOMB3, 0) + (s64)VOLR(vCOMB4) * rev_rd(mLCOMB4, 0)) >> 15);
+    s32 r = (s32)(((s64)VOLR(vCOMB1) * rev_rd(mRCOMB1, 0) + (s64)VOLR(vCOMB2) * rev_rd(mRCOMB2, 0) + (s64)VOLR(vCOMB3) * rev_rd(mRCOMB3, 0) + (s64)VOLR(vCOMB4) * rev_rd(mRCOMB4, 0)) >> 15);
     /* two all-pass filters */
     s32 d1 = -(s32)RV(dAPF1) * 8, d2 = -(s32)RV(dAPF2) * 8;
     l = sat16(l - (VOLR(vAPF1) * rev_rd(mLAPF1, d1) >> 15)); rev_wr(mLAPF1, l); l = sat16((l * VOLR(vAPF1) >> 15) + rev_rd(mLAPF1, d1));
@@ -215,7 +216,9 @@ void spu_render(s16 *out, int frames) {
             }
             env_tick(vc, n);
         }
-        l = l * mvl >> 15; r = r * mvr >> 15;
+        /* 64-bit: 24 loud voices sum past 16 bits, and that times the master volume can pass 32 bits (signed overflow
+           turned a loud sample negative); the result is clamped at the end as before */
+        l = (s32)((s64)l * mvl >> 15); r = (s32)((s64)r * mvr >> 15);
         if (cd_r != cd_w) {
             s32 cl = cdring[(cd_r % CDR) * 2], cr = cdring[(cd_r % CDR) * 2 + 1]; cd_r++;
             if (spucnt & 1) { l += cl * cvl >> 15; r += cr * cvr >> 15; }

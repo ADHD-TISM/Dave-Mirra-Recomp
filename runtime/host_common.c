@@ -821,6 +821,10 @@ static void save_png(const char *path) {
     u32 raw = (u32)(w * 3 + 1) * h;
     u8 *z = malloc(raw + (raw / 65535 + 1) * 5 + 16), *o = z;
     u8 *img = malloc(raw), *q = img;
+    if (!z || !img) {   /* a screenshot is a test aid: skipped, never a crash */
+        fprintf(stderr, "[shot] not enough memory for %s; skipped\n", path);
+        free(z); free(img); fclose(f); remove(path); return;
+    }
     for (int y = 0; y < h; y++) { *q++ = 0; for (int x = 0; x < w; x++) { u32 p = src[y * w + x]; *q++ = (u8)(p >> 16); *q++ = (u8)(p >> 8); *q++ = (u8)p; } }
     *o++ = 0x78; *o++ = 0x01;
     u32 a = 1, b = 0;

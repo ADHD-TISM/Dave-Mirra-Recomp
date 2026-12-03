@@ -26,8 +26,13 @@ static int unbcd(u8 v) { return (v >> 4) * 10 + (v & 15); }
 
 int cd_read_sector_raw(u32 lba, u8 *out) {
     if (!bin || lba >= bin_sectors) { memset(out, 0, 2352); return 0; }
-    fseek(bin, (long)lba * 2352, SEEK_SET);
-    return fread(out, 1, 2352, bin) == 2352;
+    /* a failed seek or a short read (an image cut short after it was opened, a drive error) gives zeros, never what
+       the buffer held from the sector before */
+    if (fseek(bin, (long)lba * 2352, SEEK_SET) == 0 && fread(out, 1, 2352, bin) == 2352) return 1;
+    static int said;
+    if (!said++) fprintf(stderr, "[cd] could not read sector %u of the disc image; it reads as zeros\n", (unsigned)lba);
+    memset(out, 0, 2352);
+    return 0;
 }
 
 static void resched(void) {

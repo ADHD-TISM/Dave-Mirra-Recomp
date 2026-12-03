@@ -141,9 +141,14 @@ static DWORD WINAPI worker_main(LPVOID arg) {
     return 0;
 }
 static int cpu_count(void) { SYSTEM_INFO si; GetSystemInfo(&si); return (int)si.dwNumberOfProcessors; }
-static void worker_start(int i) {
+static int worker_start(int i) {   /* 0: this worker could not be set up (nothing of it is left) */
     w_start[i] = CreateEventA(NULL, FALSE, FALSE, NULL); w_done[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
-    CloseHandle(CreateThread(NULL, 0, worker_main, (LPVOID)(INT_PTR)i, 0, NULL));
+    HANDLE t = w_start[i] && w_done[i] ? CreateThread(NULL, 0, worker_main, (LPVOID)(INT_PTR)i, 0, NULL) : NULL;
+    if (t) { CloseHandle(t); return 1; }
+    if (w_start[i]) CloseHandle(w_start[i]);
+    if (w_done[i]) CloseHandle(w_done[i]);
+    w_start[i] = w_done[i] = NULL;
+    return 0;
 }
 static void workers_run(void) {
     for (int i = 0; i < n_workers; i++) SetEvent(w_start[i]);
@@ -174,11 +179,13 @@ static int cpu_count(void) {
     return 4;
 #endif
 }
-static void worker_start(int i) {
+static int worker_start(int i) {   /* 0: this worker could not be set up (nothing of it is left) */
     pthread_t t;
-    if (sem_init(&w_start[i], 0, 0) != 0 || sem_init(&w_done[i], 0, 0) != 0) host_fatal("Cannot set up a drawing thread (error %d).", errno);
-    if (pthread_create(&t, NULL, worker_main, (void *)(intptr_t)i) != 0) host_fatal("Cannot start a drawing thread.");
+    if (sem_init(&w_start[i], 0, 0) != 0) return 0;
+    if (sem_init(&w_done[i], 0, 0) != 0) { sem_destroy(&w_start[i]); return 0; }
+    if (pthread_create(&t, NULL, worker_main, (void *)(intptr_t)i) != 0) { sem_destroy(&w_start[i]); sem_destroy(&w_done[i]); return 0; }
     pthread_detach(t);
+    return 1;
 }
 static void workers_run(void) {
     for (int i = 0; i < n_workers; i++) sem_post(&w_start[i]);
@@ -191,14 +198,17 @@ static void hi_flush(void) {
     if (!n_workers) {
         int n = cpu_count() - 1;
         if (n < 1) n = 1; if (n > MAX_WORKERS) n = MAX_WORKERS;
-        n_workers = n;
-        for (int i = 0; i < n; i++) worker_start(i);
+        int ok = 0;   /* the workers that started; the bands are split among those only */
+        while (ok < n && worker_start(ok)) ok++;
+        if (ok < n) fprintf(stderr, "[gpu] %d of %d drawing threads could be started%s\n", ok, n, ok ? "" : "; the game thread draws the 2x / 4x picture itself");
+        n_workers = ok ? ok : -1;   /* -1: none, drawn here */
     }
-    workers_run();
+    if (n_workers < 0) hi_run(0, 1);
+    else workers_run();
     qn = 0;
 }
 static Cmd *hi_cmd(int type) {
-    if (!q) q = malloc(sizeof *q * QCAP);
+    if (!q && !(q = malloc(sizeof *q * QCAP))) host_fatal("Not enough memory for the 2x / 4x picture's drawing queue: set scale = 1.");
     if (qn == QCAP) hi_flush();
     Cmd *c = &q[qn++]; c->type = (u8)type; c->ds = ds_now();
     return c;

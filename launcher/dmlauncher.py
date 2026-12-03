@@ -2017,6 +2017,8 @@ def play(P, C, disc_path, log, extra=(), wait=False):
                                     env=child_env(env))
         else:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
+    except OSError as e:   # not allowed to run, gone, or not a program: a message, not a crash (the window shows it)
+        raise Fail("could not start the game %s: %s" % (args[0], e.strerror or e))
     finally:
         if out:
             out.close()                # the game has its own handle now
