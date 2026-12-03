@@ -809,7 +809,6 @@ static void png_chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u8 cb[4] = { (u8)(c >> 24), (u8)(c >> 16), (u8)(c >> 8), (u8)c }; fwrite(cb, 1, 4, f);
 }
 static void save_png(const char *path) {
-    FILE *f = fopen(path, "wb"); if (!f) return;
     int w = fb_w, h = fb_h;
     const u32 *src = fb;
     if (g_shot_window && gfx->hw) {   /* what is actually put in the window, not the internal picture */
@@ -821,10 +820,12 @@ static void save_png(const char *path) {
     u32 raw = (u32)(w * 3 + 1) * h;
     u8 *z = malloc(raw + (raw / 65535 + 1) * 5 + 16), *o = z;
     u8 *img = malloc(raw), *q = img;
-    if (!z || !img) {   /* a screenshot is a test aid: skipped, never a crash */
+    if (!z || !img) {   /* a screenshot is a test aid: skipped, never a crash (and an older file of that name is kept) */
         fprintf(stderr, "[shot] not enough memory for %s; skipped\n", path);
-        free(z); free(img); fclose(f); remove(path); return;
+        free(z); free(img); return;
     }
+    FILE *f = fopen(path, "wb");   /* opened only now: nothing is truncated before the shot can be made */
+    if (!f) { free(z); free(img); return; }
     for (int y = 0; y < h; y++) { *q++ = 0; for (int x = 0; x < w; x++) { u32 p = src[y * w + x]; *q++ = (u8)(p >> 16); *q++ = (u8)(p >> 8); *q++ = (u8)p; } }
     *o++ = 0x78; *o++ = 0x01;
     u32 a = 1, b = 0;
