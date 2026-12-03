@@ -242,6 +242,22 @@ static inline u16 texel(const DS *s, const TexInfo *t, int u, int v) {
     }
 }
 
+/* the texture window as two masks per axis, made once per triangle: texel_w(w, t, u, v) == texel(ds, t, u, v) */
+typedef struct { u32 um, uo, vm, vo; } TexWin;
+static inline TexWin texwin(const DS *s) {
+    TexWin w = { ~(s->tw_mask_x * 8), (s->tw_off_x & s->tw_mask_x) * 8, ~(s->tw_mask_y * 8), (s->tw_off_y & s->tw_mask_y) * 8 };
+    return w;
+}
+static inline u16 texel_w(const TexWin *w, const TexInfo *t, int u, int v) {
+    u = (int)(((u32)(u & 0xff) & w->um) | w->uo);
+    v = (int)(((u32)(v & 0xff) & w->vm) | w->vo);
+    switch (t->depth) {
+    case 0: { u16 x = VR(t->tx + (u >> 2), t->ty + v); return VR(t->cx + ((x >> ((u & 3) * 4)) & 0xf), t->cy); }
+    case 1: { u16 x = VR(t->tx + (u >> 1), t->ty + v); return VR(t->cx + ((x >> ((u & 1) * 8)) & 0xff), t->cy); }
+    default: return VR(t->tx + u, t->ty + v);
+    }
+}
+
 static inline u16 shade(int r, int gg, int b, int x, int y, int dith) {
     if (dith) { int d = dither[y & 3][x & 3]; r += d; gg += d; b += d; }
     if (r < 0) r = 0; if (r > 255) r = 255;
@@ -282,6 +298,7 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
     if (minx > maxx || miny > maxy) return;
     int dith = ds->dither;
     if (!gouraud && (!textured || raw)) dith = 0;
+    const TexWin tw = texwin(ds);
 
     /* edge setup: e_i(x,y) = A*x + B*y + C, top-left rule bias */
     const Vtx *P[3] = { v0, v1, v2 };
@@ -295,7 +312,14 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
     }
     double inv = 1.0 / (double)area;
     for (int y = miny; y <= maxy; y++) {
-        if (nb > 1 && ((y >> BAND_SHIFT) % nb) != id) continue;
+        if (nb > 1) {   /* not this worker's band: on to the first row of its next one (each row is set up afresh) */
+            int band = y >> BAND_SHIFT, mine = band - band % nb + id;
+            if (mine != band) {
+                if (mine < band) mine += nb;
+                y = (mine << BAND_SHIFT) - 1;
+                continue;
+            }
+        }
         /* the pixels of this row inside all three edges form one span [xa, xb] */
         s64 e[3]; int xa = minx, xb = maxx, empty = 0;
         for (int i = 0; i < 3; i++) {
@@ -321,17 +345,27 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
             double cb = (e0 * v0->b + e1 * v1->b + e2 * v2->b) * inv, sb = (A[0] * v0->b + A[1] * v1->b + A[2] * v2->b) * inv;
             double cu = (e0 * v0->u + e1 * v1->u + e2 * v2->u) * inv, su = (A[0] * v0->u + A[1] * v1->u + A[2] * v2->u) * inv;
             double cv = (e0 * v0->v + e1 * v1->v + e2 * v2->v) * inv, sv = (A[0] * v0->v + A[1] * v1->v + A[2] * v2->v) * inv;
-            if (!gouraud) { cr = v0->r; cg = v0->g; cb = v0->b; sr = sg = sb = 0; }
-            for (int x = xa; x <= xb; x++, cr += sr, cg += sg, cb += sb, cu += su, cv += sv) {
-                int r = (int)(cr + 0.5), gg = (int)(cg + 0.5), b = (int)(cb + 0.5);
-                if (textured) {
-                    u16 t = texel(ds, ti, (int)cu, (int)cv);
+            /* what does not change along the span is worked out once: a flat colour (its rounding gives the vertex's
+               own value), and nothing of the colour for a raw texture, which does not use it */
+            int need_rgb = !textured || !raw;
+            int r = v0->r, gg = v0->g, b = v0->b;
+            if (textured) {
+                for (int x = xa; x <= xb; x++, cr += sr, cg += sg, cb += sb, cu += su, cv += sv) {
+                    u16 t = texel_w(&tw, ti, (int)cu, (int)cv);
                     if (!t) continue;
-                    u16 c = raw ? t : modulate(t, r, gg, b, x, y, dith);
+                    u16 c = t;
+                    if (need_rgb) {
+                        if (gouraud) { r = (int)(cr + 0.5); gg = (int)(cg + 0.5); b = (int)(cb + 0.5); }
+                        c = modulate(t, r, gg, b, x, y, dith);
+                    }
                     put(ds, &row[x & xmask], c, semi && (t & 0x8000), semimode);
-                } else {
-                    put(ds, &row[x & xmask], shade(r, gg, b, x, y, dith), semi, semimode);
                 }
+            } else if (gouraud) {
+                for (int x = xa; x <= xb; x++, cr += sr, cg += sg, cb += sb)
+                    put(ds, &row[x & xmask], shade((int)(cr + 0.5), (int)(cg + 0.5), (int)(cb + 0.5), x, y, dith), semi, semimode);
+            } else {
+                for (int x = xa; x <= xb; x++)
+                    put(ds, &row[x & xmask], shade(r, gg, b, x, y, dith), semi, semimode);
             }
             continue;
         }
@@ -346,7 +380,7 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
             if (textured) {
                 int u = (int)(w0 * v0->u + w1 * v1->u + w2 * v2->u);
                 int v = (int)(w0 * v0->v + w1 * v1->v + w2 * v2->v);
-                u16 t = texel(ds, ti, u, v);
+                u16 t = texel_w(&tw, ti, u, v);
                 if (!t) continue;
                 u16 c = raw ? t : modulate(t, r, gg, b, x, y, dith);
                 put(ds, &row[x & xmask], c, semi && (t & 0x8000), semimode);
