@@ -731,15 +731,18 @@ def watch_or_job():
         def cannot_start(args, **kw):
             raise OSError(193, "not a valid program")
         dml.subprocess.Popen = cannot_start
+        failed = ""
         try:
             dml.play(P, {"debug_console": False, "debug_flags": []}, game, said.append, wait=True)
             started_anyway = True
-        except OSError:
-            started_anyway = False
+        except dml.Fail as e:   # a message for the window's Play dialog, not a raw OSError
+            started_anyway, failed = False, str(e)
         finally:
             dml.subprocess.Popen = FakeGame
         check("run: a game that does not start leaves the last report", not started_anyway and open(top).read() == "an older run\n"
               and not [n for n in os.listdir(P.data) if n.endswith(".new")], open(top).read()[:40])
+        check("run: a game that does not start is a Play message naming it", "could not start the game" in failed
+              and "not a valid program" in failed, failed)
         # a disk where a second name cannot be made: the last report stays during the run, then the copy replaces it
         os.remove(top); open(top, "w").write("an older run\n")
         real_link = dml.os.link
