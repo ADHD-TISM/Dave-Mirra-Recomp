@@ -1,7 +1,8 @@
 # Modern port status
 
 Where dmrecomp stands against `docs/modern-port-checklist.md`.
-Section numbers match the checklist. Status as of v1.2.6 (8d59790), taken from the README and project notes.
+Section numbers match the checklist. Status as of v1.2.8 (a5eeb53) plus the fixes after it (e8824cd), taken from the
+README and project notes. The other recomps keep the same file against the same checklist.
 
 | Mark | Meaning |
 |------|---------|
@@ -15,9 +16,9 @@ Section numbers match the checklist. Status as of v1.2.6 (8d59790), taken from t
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 1 | Settings menu | Partial | Overlay menu (Escape, `back+start`), game pauses, live scale/filter/aspect/FSR/widescreen/fullscreen/rumble/volume, writes only changed lines, Undo changes (to when the menu opened), Reset to defaults (the menu's own settings), Open log folder, Exit game; two pages plus a Controls page (one key and the gamepad control per button, steal and swap, Default controls, Undo covers it) | Controls page not tried by hand (scripted tests only); several keys per button only in the launcher; mouse and pad_menu not in the menu; performance page, HUD-free screenshots check |
+| 1 | Settings menu | Partial | Overlay menu (Escape, `back+start`), game pauses, live scale/filter/aspect/FSR/widescreen/fullscreen/rumble/volume (VSync on the More... page), writes only changed lines, Undo changes (to when the menu opened), Reset to defaults (the menu's own settings), Open log folder, Exit game; two pages plus a Controls page (one key and the gamepad control per button, steal and swap, Default controls, Undo covers it) | Controls page not tried by hand (scripted tests only); several keys per button only in the launcher; mouse and pad_menu not in the menu; performance page, HUD-free screenshots check |
 | 2 | Graphics API | Partial | Vulkan and OpenGL presentation; `gpu_gl` GPU renderer (prototype, AMD only); GDI fallback; scale 1 pixel-identical | D3D12 (declined before as pointless for a CPU renderer); NVIDIA/Intel tests; GPU renderer out of prototype |
-| 3 | Display and window | Partial | Windowed, exclusive fullscreen (`fullscreen_size`), window size | Monitor picker by name, borderless mode, VRR, frame cap, HDR: not checked |
+| 3 | Display and window | Partial | Windowed, exclusive fullscreen (`fullscreen_size`), window size; `vsync` setting (off by default; frames wait for the monitor's refresh) | Monitor picker by name, borderless mode, VRR, frame cap, HDR: not checked |
 | 4 | Resolution scaling | Partial | Internal 1x/2x/4x, `scale_auto`, FSR 1, `integer_scale`, nearest/smooth | 8x, PGXP vertex precision, separate 2D scaling (sprites and movies are enlarged as blocks) |
 | 5 | Widescreen | Partial | 16:9, 16:10, 21:9, 32:9 (menu, F10, both launchers, golden scenario); near-plane clipping with widescreen on (`runtime/near_clip.h`): walls and fences beside the camera drawn whole instead of missing or misshapen; Hor+ via GTE squeeze; HUD squeezed to centre; view cone widened; sky extended | Near-plane clipping in both games (Maximum Remix: `vertex_y` [120, 1] as in Freestyle, found in its vertex routines; checked on the Carnival route (a scratch run by an earlier session: no script or result is kept in the repo) at 32:9 against a build without it, and 4:3 identical in 28 of 28 frames; rechecked 2026-12-02 along the golden scenarios' input route (a scratch run, not `golden.py`: a frame every 300 from 3600 to 8400, 17 frames each): 4:3 identical in 17 of 17 frames; at 32:9, 9 of 17 frames differ: the 3 largest were looked at (a tent wall drawn whole, a box and a ledge beside the camera in true shape), the other 6 were not; not played by hand); near clipping in Freestyle checked on the Greenville golden route, the level intro and by hand in Greenville (the game's flag bits in vertex words fixed 2026-11-30), not every level; FOV slider; HUD anchoring (left/right) instead of squeeze. Distance pop-in at the edges is on hold (scrapped by the user 2026-11-24) |
 | 9 | Save files | Partial | Card slots 1 and 2 as standard `.mcd` images; bad files renamed to `.bad`; `--data` folder; atomic write flushed to disk; 3 rotating backups (`.bak1`–`.bak3`, one per run that saves); restore from the menu (Card backup: asks first, keeps the replaced card as `.bak1`, closes the game) | Saves under the user profile by default; restore not tried by hand with a real save. Save states: blocked (guest runs on the host stack) |
@@ -78,3 +79,15 @@ Next small gaps:
 13. ~~Near clipping for Maximum Remix (5).~~ Done; needs a hand test.
 
 When able: multithreaded rendering (11), whenever work touches the renderer.
+
+## Work list
+
+In this order.
+
+1. Hand tests of what only scripts have checked: the Controls page with real key presses, card restore with a real
+   save, Open log folder, Maximum Remix near clipping, a PlayStation or Switch pad over SDL.
+2. Golden scenarios for Maximum Remix (16): a route checked to reach its own screens, then recorded goldens.
+3. A steadier frame-time measure (16): the cycle counts vary up to about 30% between runs of one build.
+4. A screenshot key (13), with and without the HUD.
+5. Saves under the user profile by default (9). Moves the player's real card: back it up first, do it last.
+6. Multithreaded rendering (11, large): a game thread and a render thread.
