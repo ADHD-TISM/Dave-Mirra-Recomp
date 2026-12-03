@@ -2018,10 +2018,13 @@ def play(P, C, disc_path, log, extra=(), wait=False):
         else:
             proc = subprocess.Popen(args, cwd=P.home, creationflags=flags, env=child_env(env))
     except OSError as e:   # not allowed to run, gone, or not a program: a message, not a crash (the window shows it)
-        raise Fail("could not start the game %s: %s" % (args[0], e.strerror or e))
+        raise Fail("could not start the game %s: %s" % (args[0], e.strerror or e)) from e
     finally:
         if out:
-            out.close()                # the game has its own handle now
+            try:
+                out.close()            # the game has its own handle now
+            except OSError:
+                pass                   # a game that started is not reported as one that did not
     started = "started the game" + (" (its messages go to %s)" % os.path.join(P.home, RUN_LOG) if out else "")
     if not wait:
         log(started)
@@ -3225,7 +3228,7 @@ def gui(root_dir, pinned=False, notice=None):
         flush_settings()
         try:
             play(P, C, C.get("disc"), log)
-        except Fail as e:
+        except (Fail, OSError) as e:   # OSError: a file step before the start (log, copy) failed; a message, not a crash
             messagebox.showerror("Play", str(e))
             return
         if close_var.get():

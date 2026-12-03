@@ -198,8 +198,19 @@ static void hi_flush(void) {
     if (!n_workers) {
         int n = cpu_count() - 1;
         if (n < 1) n = 1; if (n > MAX_WORKERS) n = MAX_WORKERS;
-        int ok = 0;   /* the workers that started; the bands are split among those only */
-        while (ok < n && worker_start(ok)) ok++;
+        int ok = 0, most = n;   /* ok: the workers that started; the bands are split among those only */
+        /* a test hook (a list, read once, here): DMRECOMP_GFX_TEST has "workersN": only the first N threads start,
+           as if the next one could not be set up (workers0: the game thread draws it all) */
+        for (const char *p = getenv("DMRECOMP_GFX_TEST"); p && *p; ) {   /* whole entries only; a bad one is skipped */
+            const char *e = strchr(p, ','); if (!e) e = p + strlen(p);
+            if (e - p > 7 && !strncmp(p, "workers", 7)) {
+                const char *d = p + 7; int v = 0;
+                while (d < e && *d >= '0' && *d <= '9') { if (v < n) v = v * 10 + (*d - '0'); d++; }   /* capped: v < n before each step */
+                if (d == e) most = v;
+            }
+            p = *e ? e + 1 : e;
+        }
+        while (ok < n && ok < most && worker_start(ok)) ok++;
         if (ok < n) fprintf(stderr, "[gpu] %d of %d drawing threads could be started%s\n", ok, n, ok ? "" : "; the game thread draws the 2x / 4x picture itself");
         n_workers = ok ? ok : -1;   /* -1: none, drawn here */
     }
@@ -347,14 +358,13 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
             double cv = (e0 * v0->v + e1 * v1->v + e2 * v2->v) * inv, sv = (A[0] * v0->v + A[1] * v1->v + A[2] * v2->v) * inv;
             /* what does not change along the span is worked out once: a flat colour (its rounding gives the vertex's
                own value), and nothing of the colour for a raw texture, which does not use it */
-            int need_rgb = !textured || !raw;
             int r = v0->r, gg = v0->g, b = v0->b;
             if (textured) {
                 for (int x = xa; x <= xb; x++, cr += sr, cg += sg, cb += sb, cu += su, cv += sv) {
                     u16 t = texel_w(&tw, ti, (int)cu, (int)cv);
                     if (!t) continue;
                     u16 c = t;
-                    if (need_rgb) {
+                    if (!raw) {
                         if (gouraud) { r = (int)(cr + 0.5); gg = (int)(cg + 0.5); b = (int)(cb + 0.5); }
                         c = modulate(t, r, gg, b, x, y, dith);
                     }
