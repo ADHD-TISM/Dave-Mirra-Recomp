@@ -1,9 +1,11 @@
 # Testing the GPU renderer (`gpu_gl`) on other graphics cards
 
 `gpu_gl = 1` draws the 2x / 4x picture on the graphics card instead of the CPU. It is an early prototype, off by default.
-So far it has been tried on one machine only: Windows, an AMD Radeon RX 7900 XTX (OpenGL 4.6; the game now asks for a 3.3 core context),
-both games, plus a scripted CPU-versus-GPU comparison. Not tried on NVIDIA or Intel graphics, or on Linux. This page is
-for whoever tries it next.
+It has been played by hand on one machine only: Windows, an AMD Radeon RX 7900 XTX (OpenGL 4.6; the game asks for a 3.3 core
+context), both games, plus a scripted CPU-versus-GPU comparison. On 22 Nov a laptop's GeForce GTX 1050 Ti and Intel UHD
+Graphics 630 passed `gltest` and `vktest` and gave the Radeon's CPU-versus-GPU figures in scripted runs, with the code of
+commit `2abdd12` (`docs/renderer-roadmap.md`, phase 6); the drawing code has changed since, and nobody has played it by
+hand there. Linux has been tried only under WSL 2. This page is for whoever tries it next.
 
 ## How it works (the short version)
 
