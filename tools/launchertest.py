@@ -850,6 +850,86 @@ def watch_or_job():
         if old[4] is None: os.environ.pop("DMRECOMP_WATCH_PID", None)
         else: os.environ["DMRECOMP_WATCH_PID"] = old[4]
 
+def products():
+    """The Maximum Remix package (PRODUCT=maxremix): only its game, in a folder whose launcher.json names the other one;
+    prepare takes only its disc; the packed product.txt is read; each recomplauncher.json is one game for its own repo."""
+    here = os.path.dirname(os.path.abspath(SRC))
+    old = (dml.PRODUCT_GAMES, dml.APP_NAME, dml.RELEASES_REPO)
+    root = os.path.join(T, "remixpkg"); os.makedirs(root, exist_ok=True)
+    json.dump({"game": "dmbmx"}, open(os.path.join(root, "launcher.json"), "w"))   # a folder first used by the other package
+    try:
+        dml.APP_NAME, dml.PRODUCT_GAMES, dml.RELEASES_REPO = dml.PRODUCTS["maxremix"]
+        P = dml.Paths(root); C = dml.Config(P.cfg)
+        check("remix package: only its game, and it is the one chosen",
+              [g[0] for g in dml.game_list(P)] == ["maxremix"] and P.gid == "maxremix" and C.game == "maxremix",
+              "%r %r %r" % (dml.game_list(P), P.gid, C.game))
+        try:
+            dml.prepare(root, ["--dmbmx=" + os.path.join(T, "x.cue")])
+            said = "accepted"
+        except dml.Fail as e:
+            said = str(e)
+        check("remix package: prepare refuses Freestyle's disc and names its own option",
+              "not understood" in said and "--maxremix=FILE" in said and "--dmbmx" not in said.split("(use", 1)[-1], said)
+        try:
+            dml.open_session(root, None, "dmbmx")
+            said = "accepted"
+        except dml.Fail as e:
+            said = str(e)
+        check("remix package: --game dmbmx is an unknown game", "unknown game" in said, said)
+        real_ident = dml.identify_disc
+        dml.identify_disc = lambda P, C, path: "SLUS_010.26"   # Freestyle's disc
+        C0 = dml.Config(P.cfg); before = C0.gget("maxremix", "disc")
+        try:
+            dml.open_session(root, os.path.join(T, "freestyle.cue"), None)
+            said = "accepted"
+        except dml.Fail as e:
+            said = str(e)
+        finally:
+            dml.identify_disc = real_ident
+        check("remix package: Freestyle's disc is refused and the chosen image stays",
+              "this launcher is for" in said and dml.Config(P.cfg).gget("maxremix", "disc") == before, said)
+        dml.FROZEN, frozen = True, dml.FROZEN
+        try:
+            dml.update_launcher(P, C, lambda s: None)
+            said = "no message"
+        except dml.Fail as e:
+            said = str(e)
+        finally:
+            dml.FROZEN = frozen
+        check("remix package: a packaged launcher points to its own releases",
+              "github.com/ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp/releases" in said, said)
+    finally:
+        dml.PRODUCT_GAMES, dml.APP_NAME, dml.RELEASES_REPO = old
+    # product.txt, as build_exe.sh packs it
+    real = getattr(sys, "_MEIPASS", None)
+    got = []
+    for text in ("maxremix\n", "dmbmx\n", "something else\n", None):
+        d = os.path.join(T, "meipass-%d" % len(got)); os.makedirs(d, exist_ok=True)
+        if text is not None:
+            open(os.path.join(d, "product.txt"), "w").write(text)
+        sys._MEIPASS = d
+        got.append(dml.packed_product())
+    if real is None: del sys._MEIPASS
+    else: sys._MEIPASS = real
+    got.append(dml.packed_product() if real is None else "dmbmx")   # run from source: no packed files at all
+    check("product.txt: maxremix, dmbmx, anything else and none", got == ["maxremix", "dmbmx", "dmbmx", "dmbmx", "dmbmx"], repr(got))
+    # the two RecompLauncher files: one game each, their own repo and program, prepare and run for that game only
+    for path, gid, repo, prog in ((os.path.join(here, "..", "recomplauncher.json"), "dmbmx", dml.REPO, "Dave Mirra Freestyle BMX"),
+                                  (os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), "maxremix",
+                                   dml.PRODUCTS["maxremix"][2], "Dave Mirra Maximum Remix")):
+        m = json.load(open(path, encoding="utf-8"))
+        ins = [i["id"] for i in m["inputs"]]
+        ok = (m["repo"] == repo and "games" not in m and len(ins) == 1
+              and m["start"]["program"] == [prog + ".exe", prog] and m["prepare"]["program"] == [prog + ".exe", prog]
+              and m["prepare"]["args"] == ["prepare", "--%s={input:%s}" % (gid, ins[0])]
+              and m["start"]["args"] == ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
+              and all(s.startswith("{data}/%s/" % gid) for s in m["saves"]))
+        check("recomplauncher.json for %s: one game, its own repo, program, setup and saves" % gid, ok, path)
+    a = json.load(open(os.path.join(here, "..", "recomplauncher.json"), encoding="utf-8"))
+    b = json.load(open(os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), encoding="utf-8"))
+    same = [k for k in ("settings", "folders", "actions", "exit_codes", "looks", "system") if a.get(k) != b.get(k)]
+    check("the two recomplauncher.json files have the same settings and the rest", not same, repr(same))
+
 tk.Tk.mainloop = driver
 dml.gui(T)
 config_version()
@@ -861,5 +941,6 @@ close_with_starter()
 one_folder()
 watch_or_job()
 sdl_and_settings()
+products()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

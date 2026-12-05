@@ -48,9 +48,33 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-REPO = "ADHD-TISM/Dave-Mirra-Recomp"
-LAUNCHER_VERSION = "15"
-APP_NAME = "Dave Mirra Freestyle BMX"   # the launcher's name: window, header and dialogs (packaged file "Dave Mirra Freestyle BMX.exe")
+REPO = "ADHD-TISM/Dave-Mirra-Recomp"   # the project's source and its version tags, for every package of the launcher
+LAUNCHER_VERSION = "16"
+# The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
+# the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
+# product.txt); run from source, or packed without one, it is the first: Freestyle BMX, offering both games as before.
+PRODUCTS = {
+    "dmbmx": ("Dave Mirra Freestyle BMX", None, REPO),
+    "maxremix": ("Dave Mirra Freestyle BMX: Maximum Remix", ("maxremix",), "ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp"),
+}
+
+
+def packed_product():
+    """The package this launcher was packed as (product.txt beside the packed files), or "dmbmx"."""
+    try:
+        with open(os.path.join(getattr(sys, "_MEIPASS"), "product.txt"), encoding="ascii") as f:
+            pid = f.read().strip()
+        return pid if pid in PRODUCTS else "dmbmx"
+    except (OSError, TypeError, ValueError, AttributeError):
+        return "dmbmx"
+
+
+PRODUCT = packed_product()
+APP_NAME, PRODUCT_GAMES, RELEASES_REPO = PRODUCTS[PRODUCT]
+
+
+def default_game():
+    return PRODUCT_GAMES[0] if PRODUCT_GAMES else "dmbmx"
 
 # Build tools: llvm-mingw (clang + a MinGW-w64 UCRT sysroot), pinned and checked.
 LLVM_NAME = "llvm-mingw-20261104-ucrt-x86_64"
@@ -169,7 +193,8 @@ def default_root():
 
 
 class Paths:
-    def __init__(self, root, gid="dmbmx"):
+    def __init__(self, root, gid=None):
+        gid = gid or default_game()
         self.root = os.path.abspath(root)
         self.tools = os.path.join(self.root, "tools")
         self.project = os.path.join(self.root, "project")
@@ -244,7 +269,8 @@ class Config:
         for k in PER_GAME:              # settings from before there was more than one game belong to the first
             if k in self.d:
                 self.d.setdefault("games", {}).setdefault("dmbmx", {}).setdefault(k, self.d.pop(k))
-        self.game = self.d.get("game") or "dmbmx"
+        g = self.d.get("game")          # a game this package does not offer (a folder shared with the other one): its first
+        self.game = g if g and (not PRODUCT_GAMES or g in PRODUCT_GAMES) else default_game()
 
     def use(self, gid):
         with self.lock:
@@ -687,11 +713,22 @@ def load_profiles(P):
 
 
 def game_list(P):
-    """[(id, name, exe)] from the project if it is downloaded, else the built-in list."""
+    """[(id, name, exe)] from the project if it is downloaded, else the built-in list; only this package's games."""
+    return [g for g in all_games(P) if not PRODUCT_GAMES or g[0] in PRODUCT_GAMES]
+
+
+def all_games(P):
+    """Every game the project knows, also those of the other package."""
     pr = load_profiles(P)
-    if pr:
-        return [(g["id"], g["name"], g["exe"]) for g in pr.values()]
-    return list(BUILTIN_GAMES)
+    return [(g["id"], g["name"], g["exe"]) for g in pr.values()] if pr else list(BUILTIN_GAMES)
+
+
+def foreign_disc(P, exe):
+    """A message when exe is the disc of a game this package does not offer (the other package's), else None."""
+    for gid, name, e in all_games(P):
+        if exe and e.lower() == exe.lower() and PRODUCT_GAMES and gid not in PRODUCT_GAMES:
+            return "This image is %s: this launcher is for %s only. Use the %s launcher for it." % (name, APP_NAME, name)
+    return None
 
 
 def get_profile(P):
@@ -750,7 +787,7 @@ def install_project(P, C, log, force=False, want=None):
 def update_launcher(P, C, log):
     """Replace this file with the launcher from the project's newest version."""
     if FROZEN:
-        raise Fail("This is the packaged launcher: download the new launcher from the project's releases page.")
+        raise Fail("This is the packaged launcher: download the new launcher from https://github.com/%s/releases" % RELEASES_REPO)
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.exists(os.path.join(here, "..", ".git")):
         raise Fail("this launcher is inside a git checkout; update it with git pull instead")
@@ -2463,9 +2500,12 @@ def open_session(root, disc=None, game=None):
         select_game(P, C, game)
     if disc:
         try:
-            gid = game_for_exe(P, identify_disc(P, C, disc))
+            exe = identify_disc(P, C, disc)
         except OSError as e:
             raise Fail(str(e))
+        if foreign_disc(P, exe):
+            raise Fail(foreign_disc(P, exe))
+        gid = game_for_exe(P, exe)
         if gid and not game:
             select_game(P, C, gid)
         C.set("disc", os.path.abspath(disc))
@@ -2484,16 +2524,17 @@ def prepare(root, argv):
     "progress <0 to 1> <text>". Returns 0 when every game given is built (or already was), 3 when the downloads are
     needed but not allowed; a failure raises Fail."""
     picks, accept = [], False
+    games = [g for g in PREPARE_GAMES if not PRODUCT_GAMES or g in PRODUCT_GAMES]   # this package's games only
     for a in argv:
         name, eq, value = a[2:].partition("=") if a.startswith("--") else ("", "", "")
         if a == "--accept-downloads":
             accept = True
-        elif eq and name in PREPARE_GAMES and value:
+        elif eq and name in games and value:
             picks.append((name, value))
         else:
-            raise Fail("prepare: not understood: %s (use --dmbmx=FILE, --maxremix=FILE, --accept-downloads)" % a)
+            raise Fail("prepare: not understood: %s (use %s, --accept-downloads)" % (a, ", ".join("--%s=FILE" % g for g in games)))
     if not picks:
-        raise Fail("prepare: no disc image given (--dmbmx=FILE or --maxremix=FILE)")
+        raise Fail("prepare: no disc image given (%s)" % " or ".join("--%s=FILE" % g for g in games))
     lock = threading.Lock()
 
     def say(f, text):
@@ -2699,7 +2740,8 @@ def gui(root_dir, pinned=False, notice=None):
     ttk.Label(top, text=APP_NAME, font=("Segoe UI", 14, "bold")).pack(side="left")
     game_var = tk.StringVar()
     game_box = ttk.Combobox(top, textvariable=game_var, state="readonly", width=42)
-    game_box.pack(side="left", padx=(16, 0))
+    if not (PRODUCT_GAMES and len(PRODUCT_GAMES) == 1):   # a one-game package has nothing to choose: its name says it
+        game_box.pack(side="left", padx=(16, 0))
     ver = ttk.Label(top, text="")
     ver.pack(side="right")
     shown_gid = [None]
@@ -2791,9 +2833,13 @@ def gui(root_dir, pinned=False, notice=None):
                                        filetypes=[("Disc image", "*.cue *.bin *.chd"), ("All files", "*.*")])
         if f:
             try:                      # an image of the other game switches to that game
-                gid = game_for_exe(P, identify_disc(P, C, f))
+                exe = identify_disc(P, C, f)
             except (Fail, OSError):
-                gid = None
+                exe = ""
+            if foreign_disc(P, exe):      # the other package's game: kept out, the image chosen before stays
+                messagebox.showerror(APP_NAME, foreign_disc(P, exe))
+                return
+            gid = game_for_exe(P, exe)
             if gid and gid != P.gid:
                 select_game(P, C, gid)
             disc_var.set(os.path.normpath(f))
@@ -3174,8 +3220,11 @@ def gui(root_dir, pinned=False, notice=None):
         if d:
             try:
                 disc_fingerprint(d)
-                other = game_for_exe(P, identify_disc(P, C, d))
-                if other and other != P.gid:
+                exe = identify_disc(P, C, d)
+                other = game_for_exe(P, exe)
+                if foreign_disc(P, exe):
+                    disc_msg.configure(text=foreign_disc(P, exe), foreground=pal["bad"])
+                elif other and other != P.gid:
                     disc_msg.configure(text="This image is %s: choose it in the game list at the top." % dict(
                         (i, n) for i, n, _e in game_list(P)).get(other, other), foreground=pal["bad"])
                 else:
@@ -3221,7 +3270,15 @@ def gui(root_dir, pinned=False, notice=None):
         work(lambda: update_launcher(P, C, log), "Launcher check finished.")
 
     def do_build():
-        C.set("disc", disc_var.get().strip())
+        d = disc_var.get().strip()
+        try:                            # a typed or pasted path of the other package's disc is never remembered
+            msg = foreign_disc(P, identify_disc(P, C, d)) if d else None
+        except (Fail, OSError):
+            msg = None                  # unreadable: the build says why
+        if msg:
+            messagebox.showerror(APP_NAME, msg)
+            return
+        C.set("disc", d)
         work(lambda: build_all(P, C, C.get("disc"), log, progress), "Build finished.")
 
     def do_play():

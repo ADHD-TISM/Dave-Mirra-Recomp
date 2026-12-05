@@ -6,7 +6,7 @@
 #   Linux:   DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz, and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
 #            (github.com/AppImage/type2-runtime)> also DaveMirraFreestyleBMX-<version>-Linux-x86_64.AppImage of the same
 #            files (needs mksquashfs). Build it on an old system (Ubuntu 22.04: glibc 2.35) so it runs on newer ones too.
-# usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist; a relative one is taken from here)
+# usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist, or launcher/dist-<id> with PRODUCT; a relative one is taken from here)
 # Needs what build_exe.sh needs.
 set -e
 V=${1:?usage: sh launcher/release.sh <version, like v1.2.3> [out folder]}
@@ -15,12 +15,18 @@ case "$V" in   # exactly the form the packed launcher takes (release_tag in dmla
     v[0-9]*) ;;
     *) echo "the version must look like v1.2.3, not $V" >&2; exit 2 ;;
 esac
-OUT=${2:-$(dirname -- "$0")/dist}
+OUT=${2:-$(dirname -- "$0")/dist${PRODUCT:+-$PRODUCT}}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# PRODUCT=maxremix packs Maximum Remix's own launcher (its RecompLauncher entry, released on its own repo):
+#   DaveMirraMaximumRemix-<version>-... with "Dave Mirra Maximum Remix(.exe)" and products/maxremix/recomplauncher.json
+case "${PRODUCT:-dmbmx}" in
+    dmbmx) NAME="Dave Mirra Freestyle BMX" FILE=DaveMirraFreestyleBMX JSON="$HERE/../recomplauncher.json" ;;
+    maxremix) NAME="Dave Mirra Maximum Remix" FILE=DaveMirraMaximumRemix JSON="$HERE/../products/maxremix/recomplauncher.json" ;;
+    *) echo "unknown PRODUCT $PRODUCT (dmbmx or maxremix)" >&2; exit 2 ;;
+esac
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"   # the launcher's setup step then installs exactly this project version
-NAME="Dave Mirra Freestyle BMX"
 pack() {   # pack <archive> <files or folders...>: each at the top of a .zip (a folder with all in it) or .tar.xz
     ${PYTHON:-python} -c '
 import os, sys, tarfile, zipfile
@@ -50,18 +56,18 @@ os.replace(out + ".tmp", out)
 }
 case "$(uname -s)" in
     Linux*)
-        pack "$OUT/DaveMirraFreestyleBMX-$V-Linux-x86_64.tar.xz" "$OUT/$NAME" "$HERE/../recomplauncher.json"
+        pack "$OUT/$FILE-$V-Linux-x86_64.tar.xz" "$OUT/$NAME" "$JSON"
         if [ -n "$APPIMAGE_RUNTIME" ]; then
             A=$(mktemp -d)/AppDir
             mkdir -p "$A"
-            cp "$OUT/$NAME" "$HERE/../recomplauncher.json" "$A/"
+            cp "$OUT/$NAME" "$JSON" "$A/"
             ${PYTHON:-python} "$HERE/../tools/make_icon.py" "$A/.icon.ico" "$A/dmrecomp.png" > /dev/null
             rm -f "$A/.icon.ico"
             ln -s dmrecomp.png "$A/.DirIcon"
             printf '[Desktop Entry]\nType=Application\nName=%s\nExec=AppRun\nIcon=dmrecomp\nCategories=Game;\nTerminal=false\n' "$NAME" > "$A/dmrecomp.desktop"
             printf '#!/bin/sh\n# the launcher keeps its tools, project, builds and games next to itself, in this folder\nexec "$(dirname "$(readlink -f "$0")")/%s" "$@"\n' "$NAME" > "$A/AppRun"
             chmod +x "$A/AppRun" "$A/$NAME"
-            IMG="$OUT/DaveMirraFreestyleBMX-$V-Linux-x86_64.AppImage"
+            IMG="$OUT/$FILE-$V-Linux-x86_64.AppImage"
             mksquashfs "$A" "$IMG.squashfs" -root-owned -noappend -comp gzip -quiet
             cat "$APPIMAGE_RUNTIME" "$IMG.squashfs" > "$IMG.tmp"
             rm -f "$IMG.squashfs"
@@ -71,5 +77,5 @@ case "$(uname -s)" in
             echo "packed $IMG"
         fi ;;
     *)
-        pack "$OUT/DaveMirraFreestyleBMX-$V-Windows-x64.zip" "$OUT/$NAME.exe" "$OUT/_internal" "$HERE/../recomplauncher.json" ;;
+        pack "$OUT/$FILE-$V-Windows-x64.zip" "$OUT/$NAME.exe" "$OUT/_internal" "$JSON" ;;
 esac

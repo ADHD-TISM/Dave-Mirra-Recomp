@@ -249,15 +249,25 @@ Tested under WSL from the command line only; the Steam Deck, which has no compil
 
 ### RecompLauncher
 
-[RecompLauncher](https://recomplauncher.com) can install and set up both games from `recomplauncher.json`, which
-`sh launcher/release.sh <version>` packs next to the launcher: on Windows into `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
+[RecompLauncher](https://recomplauncher.com) lists the two games as separate entries. Freestyle BMX installs from this
+repository's `recomplauncher.json`. Maximum Remix installs from its own repository,
+[ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp](https://github.com/ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp), whose
+releases carry a launcher packed for Maximum Remix alone (`PRODUCT=maxremix sh launcher/release.sh <version>`: the
+program `Dave Mirra Maximum Remix`, the files `DaveMirraMaximumRemix-<version>-...` and `products/maxremix/`'s
+`recomplauncher.json`); its RecompLauncher setup builds this repository's source at the same version (its own Download
+button, like this one's, takes the newest). The launcher in this repository's
+releases still offers both games in its own window. Up to v1.2.8 Maximum Remix was a second game in the Freestyle BMX
+entry: its saves stay in that entry's `maxremix` folder (Saves and settings); copy that folder into the new entry's
+before its first Play to keep them. `sh launcher/release.sh <version>` packs `recomplauncher.json`
+next to the launcher: on Windows into `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
 on Linux into `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `APPIMAGE_RUNTIME=<the AppImage type 2
 runtime>`, an AppImage of the same files (build it on Ubuntu 22.04 or another system with glibc 2.35 or older, so it runs
 on newer ones; the packaged Linux launcher runs the code translator with the system's `python3`, and an AppImage started
 by itself keeps its folders next to the AppImage file).
 The player picks their disc image there; its setup step runs
-`"Dave Mirra Freestyle BMX.exe" prepare --dmbmx=<.cue> --maxremix=<.cue> --accept-downloads`, which downloads the
-compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the games without a
+`"Dave Mirra Freestyle BMX.exe" prepare --dmbmx=<.cue> --accept-downloads` (Maximum Remix: `"Dave Mirra Maximum
+Remix.exe" prepare --maxremix=<.cue> ...`), which downloads the
+compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the game without a
 window and prints `progress <0 to 1> <text>` lines. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
 --disc <.cue> --data <folder> [game options]`, which starts the game, waits for it and exits with the game's own code
 (0 when quit, 1 on a fatal error), or with 4 when it cannot start the game (not built, or the disc image has moved).

@@ -5,7 +5,8 @@
 # which virus scanners read as a dropper. Linux: the one file launcher/dist/Dave Mirra Freestyle BMX, as before (the
 # AppImage and the .tar.xz carry one program file).
 # Needs Python 3 with Tk and PyInstaller 6 or later (python -m pip install pyinstaller).
-# DIST=<folder> builds into another folder; a relative one is taken from the folder this is run from.
+# DIST=<folder> builds into another folder; a relative one is taken from the folder this is run from. Build the
+# packages (PRODUCT) one at a time.
 # RELEASE_TAG=<version> (launcher/release.sh sets it) packs that project version in: RecompLauncher's setup step
 # ("prepare") then installs exactly it, not the newest one.
 # PYI_SRC=<a PyInstaller source tree> builds with that PyInstaller and its bootloader, built from source by
@@ -22,27 +23,39 @@ if [ -n "$PYI_SRC" ]; then
     ${PYTHON:-python} -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
       || { echo "PyInstaller is not taken from $PYI_SRC" >&2; exit 2; }
 fi
-OUT=${DIST:-$(dirname "$0")/dist}
+OUT=${DIST:-$(dirname "$0")/dist${PRODUCT:+-$PRODUCT}}   # with PRODUCT: dist-<id>, never the other package's folder
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)   # CDPATH off: the folder itself, and cd prints nothing
 CDPATH= cd -- "$(dirname -- "$0")"
-WORK=../build/launcher_pyi
+WORK=../build/launcher_pyi${PRODUCT:+-$PRODUCT}   # each package its own staging folder (product.txt, release_tag.txt)
 mkdir -p "$WORK"
 WORK=$(CDPATH= cd -- "$WORK" && pwd)
+PYINSTALLER_CONFIG_DIR="$WORK/pyi-config"   # PyInstaller's cache too: --clean must not empty the other package's
+export PYINSTALLER_CONFIG_DIR
 printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the launcher takes the newest
-PROG="Dave Mirra Freestyle BMX"
+# PRODUCT=<id> packs that package of the launcher (PRODUCTS in dmlauncher.py): dmbmx (the default) is Freestyle BMX with
+# both games, maxremix is Maximum Remix alone, with its own program name
+case "${PRODUCT:-dmbmx}" in
+    dmbmx) PROG="Dave Mirra Freestyle BMX" ;;
+    maxremix) PROG="Dave Mirra Maximum Remix" ;;
+    *) echo "unknown PRODUCT $PRODUCT (dmbmx or maxremix)" >&2; exit 2 ;;
+esac
+printf '%s\n' "${PRODUCT:-dmbmx}" > "$WORK/product.txt"
 case "$(uname -s)" in
     Linux*)
         ${PYTHON:-python} -m PyInstaller --onefile --windowed --noconfirm --clean --name "$PROG" \
-          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." \
+          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." --add-data "$WORK/product.txt:." \
           --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" dmlauncher.py ;;
     *)
         rm -rf "$WORK/onedir"
         ${PYTHON:-python} -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
-          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." \
+          --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." --add-data "$WORK/product.txt:." \
           --distpath "$WORK/onedir" --workpath "$WORK" --specpath "$WORK" dmlauncher.py
         # PyInstaller makes <dist>/<name>/<name>.exe + _internal; put both at the top of OUT, replacing an older build
         [ -f "$WORK/onedir/$PROG/$PROG.exe" ] && [ -d "$WORK/onedir/$PROG/_internal" ] || { echo "PyInstaller made no $PROG.exe with _internal" >&2; exit 2; }
+        for f in "$OUT"/*.exe; do   # _internal holds product.txt: two packages in one folder would share it
+            [ -e "$f" ] && [ "$f" != "$OUT/$PROG.exe" ] && { echo "$OUT holds $(basename "$f"), another package: build each in its own folder (DIST)" >&2; exit 2; }
+        done
         rm -rf "$OUT/_internal" "$OUT/$PROG.exe"
         mv "$WORK/onedir/$PROG/$PROG.exe" "$WORK/onedir/$PROG/_internal" "$OUT/" ;;
 esac
