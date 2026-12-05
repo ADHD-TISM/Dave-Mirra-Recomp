@@ -749,12 +749,22 @@ static void present(void) {
     }
     else if (!d.depth24 && hv) {
         fb_w = d.w * hs; fb_h = d.h * hs;
+        int x0 = (d.x * hs) & (1024 * hs - 1), wraps = x0 + fb_w > 1024 * hs;
         for (int y = 0; y < fb_h; y++) {
             const u16 *row = hv + (size_t)((d.y * hs + y) & (512 * hs - 1)) * (size_t)(1024 * hs);
+            u32 *out = fb + (size_t)y * fb_w;
+            if (!wraps) {   /* the usual case: one run with no wrap, a plain loop the compiler can vectorise */
+                const u16 *src = row + x0;
+                for (int x = 0; x < fb_w; x++) {
+                    u32 p = src[x];
+                    out[x] = ((p & 31) << 19) | (((p >> 5) & 31) << 11) | (((p >> 10) & 31) << 3);
+                }
+                continue;
+            }
             for (int x = 0; x < fb_w; x++) {
                 u16 p = row[(d.x * hs + x) & (1024 * hs - 1)];
                 u32 r = (p & 31) << 3, g = ((p >> 5) & 31) << 3, b = ((p >> 10) & 31) << 3;
-                fb[y * fb_w + x] = (r << 16) | (g << 8) | b;
+                out[x] = (r << 16) | (g << 8) | b;
             }
         }
     } else if (!d.depth24) {

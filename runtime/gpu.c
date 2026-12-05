@@ -117,13 +117,18 @@ static inline void put(const DS *s, u16 *d, u16 c, int semi, int mode) {
     *d = c | (s->set_mask ? 0x8000 : 0);
 }
 
-/* Work for the high-resolution copy is queued and drawn by worker threads, each
-   owning interleaved bands of rows, so commands keep their order within a row.
-   The queue is drained before anything reads the copy or writes it directly. */
-enum { C_TRI, C_PIX, C_FILL };
+/* Drawing is queued and done by worker threads, each owning interleaved bands of rows, so commands keep their
+   order within a row. Triangles and rectangles are queued for the console picture (vram, layer 1) as well as for
+   the high-resolution copy (layer 2); a worker draws its rows of both. A primitive reads vram for its texture and
+   palette, and those may be rows another worker draws: the queue keeps which blocks of vram its commands write and
+   read (hz_w, hz_r) and is drained before a new command would read a block a queued one writes, or write one a
+   queued one reads. So every pixel comes out as it would drawn one command at a time on one thread.
+   The queue is also drained before anything else reads vram or the copy, or writes them directly. */
+enum { C_TRI, C_PIX, C_FILL, C_RECT };
+enum { L_VRAM = 1, L_HIRES = 2 };
 typedef struct {
-    u8 type, textured, raw, semi, gouraud, semimode, big; u16 col;
-    int x, y, w, h;
+    u8 type, textured, raw, semi, gouraud, semimode, big, layers, flipx, flipy; u16 col;
+    int x, y, w, h;   /* C_RECT: the corner, the size; v[0] holds its colour and the texture place of the corner */
     Vtx v[3]; TexInfo ti; DS ds;
 } Cmd;
 #define QCAP 60000
@@ -131,6 +136,9 @@ typedef struct {
 #define MAX_WORKERS 8
 static Cmd *q; static int qn;
 static int n_workers;
+/* vram blocks of 64 x 16 pixels (16 across, 32 down) that the queued commands write and read in layer 1 */
+static u16 hz_w[32], hz_r[32];
+static int q_vram;   /* queued commands that draw into vram (layer 1) */
 static void hi_run(int id, int n);
 /* each worker waits for its start signal, draws its bands, and signals done */
 #if defined(_WIN32) && !defined(DM_PTHREAD)
@@ -212,17 +220,45 @@ static void hi_flush(void) {
         }
         while (ok < n && ok < most && worker_start(ok)) ok++;
         if (ok < n) fprintf(stderr, "[gpu] %d of %d drawing threads could be started%s%s\n", ok, n,
-                            ok ? "" : "; the game thread draws the 2x / 4x picture itself", ok >= most ? " (DMRECOMP_GFX_TEST)" : "");
+                            ok ? "" : "; the game thread draws everything itself", ok >= most ? " (DMRECOMP_GFX_TEST)" : "");
         n_workers = ok ? ok : -1;   /* -1: none, drawn here */
     }
     if (n_workers < 0) hi_run(0, 1);
     else workers_run();
-    qn = 0;
+    qn = 0; q_vram = 0;
+    memset(hz_w, 0, sizeof hz_w); memset(hz_r, 0, sizeof hz_r);
+}
+/* the blocks of a box of vram, inclusive, inside 0..1023 x 0..511 */
+static void hz_box(u16 *m, int x0, int y0, int x1, int y1) {
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 1023) x1 = 1023; if (y1 > 511) y1 = 511;
+    if (x0 > x1 || y0 > y1) return;
+    u16 bits = (u16)(((1u << ((x1 >> 6) + 1)) - 1) & ~((1u << (x0 >> 6)) - 1));
+    for (int r = y0 >> 4; r <= y1 >> 4; r++) m[r] |= bits;
+}
+static void hz_run(u16 *m, int x, int n, int y0, int y1) {   /* n pixels from x across, wrapping at the right edge as vram does */
+    x &= 1023;
+    if (x + n <= 1024) hz_box(m, x, y0, x + n - 1, y1);
+    else { hz_box(m, x, y0, 1023, y1); hz_box(m, 0, y0, x + n - 1025, y1); }
+}
+/* what a textured primitive can read: its whole texture page and its palette */
+static void hz_tex(u16 *m, const TexInfo *t) {
+    hz_run(m, t->tx, t->depth == 0 ? 64 : t->depth == 1 ? 128 : 256, t->ty, t->ty + 255);
+    if (t->depth < 2) hz_run(m, t->cx, t->depth == 0 ? 16 : 256, t->cy, t->cy);
+}
+static int hz_meet(const u16 *a, const u16 *b) { for (int i = 0; i < 32; i++) if (a[i] & b[i]) return 1; return 0; }
+/* before a command that writes w and reads r in layer 1 is queued: 0 when it reads what it writes itself (the caller
+   then draws it one pixel after another, as the console does), else 1 once the queue holds nothing it must wait for */
+static int hz_take(const u16 *w, const u16 *r) {
+    if (qn == QCAP) hi_flush();   /* now, not in hi_cmd after the blocks below are noted (a flush forgets them) */
+    if (hz_meet(w, r)) { hi_flush(); return 0; }
+    if (hz_meet(r, hz_w) || hz_meet(w, hz_r)) hi_flush();
+    for (int i = 0; i < 32; i++) { hz_w[i] |= w[i]; hz_r[i] |= r[i]; }
+    return 1;
 }
 static Cmd *hi_cmd(int type) {
-    if (!q && !(q = malloc(sizeof *q * QCAP))) host_fatal("Not enough memory for the 2x / 4x picture's drawing queue: set scale = 1.");
+    if (!q && !(q = malloc(sizeof *q * QCAP))) host_fatal("Not enough memory for the drawing queue.");
     if (qn == QCAP) hi_flush();
-    Cmd *c = &q[qn++]; c->type = (u8)type; c->ds = ds_now();
+    Cmd *c = &q[qn++]; c->type = (u8)type; c->ds = ds_now(); c->layers = L_HIRES;
     return c;
 }
 
@@ -361,11 +397,20 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
                own value), and nothing of the colour for a raw texture, which does not use it */
             int r = v0->r, gg = v0->g, b = v0->b;
             if (textured) {
+                /* At 2x and 4x a texel covers several pixels of a row: the texel, and for a flat colour without
+                   dithering the colour made from it, are worked out again only when the texture place changes.
+                   vram does not change under this span (the queue's blocks, hz_take), so the result is the same. */
+                int lu = 0, lv = 0, have = 0, lc_ok = 0; u16 t = 0, lc = 0;
+                const int same_c = !raw && !gouraud && !dith;
                 for (int x = xa; x <= xb; x++, cr += sr, cg += sg, cb += sb, cu += su, cv += sv) {
-                    u16 t = texel_w(&tw, ti, (int)cu, (int)cv);
+                    int iu = (int)cu, iv = (int)cv;
+                    if (!have || iu != lu || iv != lv) { t = texel_w(&tw, ti, iu, iv); lu = iu; lv = iv; have = 1; lc_ok = 0; }
                     if (!t) continue;
                     u16 c = t;
-                    if (!raw) {
+                    if (same_c) {
+                        if (!lc_ok) { lc = modulate(t, r, gg, b, x, y, 0); lc_ok = 1; }
+                        c = lc;
+                    } else if (!raw) {
                         if (gouraud) { r = (int)(cr + 0.5); gg = (int)(cg + 0.5); b = (int)(cb + 0.5); }
                         c = modulate(t, r, gg, b, x, y, dith);
                     }
@@ -402,13 +447,50 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
     }
 }
 
+/* a rectangle (cmd_rect) into layer 1 (S = 1) or the high-resolution copy (S = HS, each console pixel a block of S x S),
+   only the rows of band `id` out of `n`. Every pixel's colour comes from the console picture, as cmd_rect drew it. */
+static void rect_run(const Cmd *c, int S, int id, int n) {
+    const DS *ds = &c->ds;
+    int r = c->v[0].r, gg = c->v[0].g, b = c->v[0].b;
+    u16 flat = shade(r, gg, b, 0, 0, 0);
+    for (int yy = 0; yy < c->h; yy++) {
+        int y = c->y + yy; if (y < ds->dy1 || y > ds->dy2) continue;
+        int mine = 0;   /* this worker owns one of the rows this console row becomes */
+        for (int j = 0; j < S && !mine; j++) mine = n <= 1 || (((y * S + j) >> BAND_SHIFT) % n) == id;
+        if (!mine) continue;
+        for (int xx = 0; xx < c->w; xx++) {
+            int x = c->x + xx; if (x < ds->dx1 || x > ds->dx2) continue;
+            u16 col = flat; int semi = c->semi;
+            if (c->textured) {
+                int u = c->v[0].u + (c->flipx ? -xx : xx), v = c->v[0].v + (c->flipy ? -yy : yy);
+                u16 t = texel(ds, &c->ti, u, v);
+                if (!t) continue;
+                col = c->raw ? t : modulate(t, r, gg, b, x, y, 0);
+                semi = c->semi && (t & 0x8000);
+            }
+            if (S == 1) { put(ds, &VR(x, y), col, semi, c->semimode); continue; }
+            for (int j = 0; j < S; j++) {
+                int Y = y * S + j;
+                if (n > 1 && ((Y >> BAND_SHIFT) % n) != id) continue;
+                for (int i = 0; i < S; i++) put(ds, &HV(x * S + i, Y), col, semi, c->semimode);
+            }
+        }
+    }
+}
+
 /* draw the queued commands into the rows of band `id` out of `n` */
 static void hi_run(int id, int n) {
     int S = HS;
     for (int k = 0; k < qn; k++) {
         const Cmd *c = &q[k];
         if (c->type == C_TRI) {
-            tri(&c->ds, &c->v[0], &c->v[1], &c->v[2], c->textured, c->raw, c->semi, c->gouraud, &c->ti, c->semimode, S, id, n, c->big);
+            if (c->layers & L_VRAM)
+                tri(&c->ds, &c->v[0], &c->v[1], &c->v[2], c->textured, c->raw, c->semi, c->gouraud, &c->ti, c->semimode, 1, id, n, c->big);
+            if ((c->layers & L_HIRES) && S > 1)
+                tri(&c->ds, &c->v[0], &c->v[1], &c->v[2], c->textured, c->raw, c->semi, c->gouraud, &c->ti, c->semimode, S, id, n, c->big);
+        } else if (c->type == C_RECT) {
+            if (c->layers & L_VRAM) rect_run(c, 1, id, n);
+            if ((c->layers & L_HIRES) && S > 1) rect_run(c, S, id, n);
         } else if (c->type == C_PIX) {
             for (int j = 0; j < S; j++) {
                 int y = c->y * S + j;
@@ -430,8 +512,39 @@ static inline s32 sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
 /* one triangle: into the console picture, and into the 2x / 4x copy or to the graphics card */
 static void draw3(const DS *ds, const Vtx *a, const Vtx *b, const Vtx *c3v, int textured, int raw, int semi, int gouraud,
                   const TexInfo *ti, int semimode, int big) {
-    tri(ds, a, b, c3v, textured, raw, semi, gouraud, ti, semimode, 1, 0, 1, big);
-    if (glmode) {
+    if (!glmode) {   /* queued for the workers, into vram and (at 2x / 4x) the high-resolution copy */
+        int minx = a->x, maxx = a->x, miny = a->y, maxy = a->y;
+        const Vtx *c3[3] = { a, b, c3v };
+        for (int i = 1; i < 3; i++) {
+            if (c3[i]->x < minx) minx = c3[i]->x; if (c3[i]->x > maxx) maxx = c3[i]->x;
+            if (c3[i]->y < miny) miny = c3[i]->y; if (c3[i]->y > maxy) maxy = c3[i]->y;
+        }
+        if (!big && (maxx - minx >= 1024 || maxy - miny >= 512)) return;   /* tri drops it too */
+        if (minx < ds->dx1) minx = ds->dx1; if (maxx > ds->dx2) maxx = ds->dx2;
+        if (miny < ds->dy1) miny = ds->dy1; if (maxy > ds->dy2) maxy = ds->dy2;
+        if (minx > maxx || miny > maxy) return;   /* nothing of it inside the drawing area, at any scale */
+        u16 w[32] = { 0 }, r[32] = { 0 };
+        hz_box(w, minx, miny, maxx, maxy);
+        if (textured) hz_tex(r, ti);
+        int layers = L_VRAM;
+        if (!hz_take(w, r)) {   /* it reads vram it writes: the console picture now, one pixel after another */
+            tri(ds, a, b, c3v, textured, raw, semi, gouraud, ti, semimode, 1, 0, 1, big);
+            if (HS == 1) return;
+            u16 none[32] = { 0 };
+            hz_take(none, r);   /* the copy reads the texture as it is after this; later writes must wait for it */
+            layers = 0;
+        }
+        if (HS > 1) layers |= L_HIRES;
+        Cmd *c = hi_cmd(C_TRI);
+        c->ds = *ds; c->layers = (u8)layers;
+        if (layers & L_VRAM) q_vram++;
+        c->v[0] = *a; c->v[1] = *b; c->v[2] = *c3v; c->ti = *ti;
+        c->textured = textured != 0; c->raw = raw != 0; c->semi = semi != 0; c->gouraud = gouraud != 0; c->semimode = (u8)semimode;
+        c->big = (u8)(big != 0);
+        return;
+    }
+    tri(ds, a, b, c3v, textured, raw, semi, gouraud, ti, semimode, 1, 0, 1, big);   /* the graphics card draws the picture */
+    {
         const Vtx *c3[3] = { a, b, c3v };
         int minx = c3[0]->x, maxx = minx, miny = c3[0]->y, maxy = miny;
         for (int i = 1; i < 3; i++) {
@@ -451,11 +564,6 @@ static void draw3(const DS *ds, const Vtx *a, const Vtx *b, const Vtx *c3v, int 
         p.clip[0] = ds->dx1; p.clip[1] = ds->dy1; p.clip[2] = ds->dx2; p.clip[3] = ds->dy2;
         if (big) { if (miny < 0) miny = 0; if (maxy > 511) maxy = 511; }
         gfx->r_dirty(miny, maxy); gfx->r_submit(&p);
-    } else if (HS > 1) {
-        Cmd *c = hi_cmd(C_TRI);
-        c->v[0] = *a; c->v[1] = *b; c->v[2] = *c3v; c->ti = *ti;
-        c->textured = textured != 0; c->raw = raw != 0; c->semi = semi != 0; c->gouraud = gouraud != 0; c->semimode = (u8)semimode;
-        c->big = (u8)(big != 0);
     }
 }
 
@@ -682,6 +790,25 @@ static void cmd_rect(void) {
     int flipx = (g.texpage >> 12) & 1, flipy = (g.texpage >> 13) & 1;
     u16 flat = shade(r, gg, b, 0, 0, 0);
     DS ds = ds_now();
+    if (!glmode) {   /* one queued command for the workers (rect_run), into vram and the high-resolution copy */
+        int x1 = x0 + w - 1, y1 = y0 + h - 1, cx0 = x0 < ds.dx1 ? ds.dx1 : x0, cy0 = y0 < ds.dy1 ? ds.dy1 : y0;
+        if (x1 > ds.dx2) x1 = ds.dx2; if (y1 > ds.dy2) y1 = ds.dy2;
+        if (w <= 0 || h <= 0 || cx0 > x1 || cy0 > y1) return;
+        u16 wm[32] = { 0 }, rm[32] = { 0 };
+        hz_box(wm, cx0, cy0, x1, y1);
+        if (textured) hz_tex(rm, &ti);
+        if (hz_take(wm, rm)) {
+            Cmd *k = hi_cmd(C_RECT);
+            k->ds = ds; k->layers = (u8)(L_VRAM | (HS > 1 ? L_HIRES : 0));
+            k->x = x0; k->y = y0; k->w = w; k->h = h;
+            k->v[0].r = r; k->v[0].g = gg; k->v[0].b = b; k->v[0].u = (int)(uv & 0xff); k->v[0].v = (int)((uv >> 8) & 0xff);
+            k->ti = ti; k->textured = textured != 0; k->raw = raw != 0; k->semi = semi != 0; k->semimode = (u8)semimode;
+            k->flipx = (u8)flipx; k->flipy = (u8)flipy;
+            q_vram++;
+            return;
+        }
+        /* it reads vram it writes (the queue is empty now): one pixel after another, as before */
+    }
     for (int yy = 0; yy < h; yy++) {
         int y = y0 + yy; if (y < g.dy1 || y > g.dy2) continue;
         for (int xx = 0; xx < w; xx++) {
@@ -709,6 +836,12 @@ static void cmd_rect(void) {
 }
 
 static void line(int x0, int y0, int x1, int y1, u32 c0, u32 c1, int gouraud, int semi) {
+    if (!glmode) {   /* it writes vram directly (plot): queued vram drawing, or a queued read of what it covers, goes first */
+        u16 w[32] = { 0 };
+        hz_box(w, (x0 < x1 ? x0 : x1) < g.dx1 ? g.dx1 : (x0 < x1 ? x0 : x1), (y0 < y1 ? y0 : y1) < g.dy1 ? g.dy1 : (y0 < y1 ? y0 : y1),
+               (x0 > x1 ? x0 : x1) > (int)g.dx2 ? (int)g.dx2 : (x0 > x1 ? x0 : x1), (y0 > y1 ? y0 : y1) > (int)g.dy2 ? (int)g.dy2 : (y0 > y1 ? y0 : y1));
+        if (q_vram || hz_meet(w, hz_r)) hi_flush();
+    }
     int dx = x1 - x0, dy = y1 - y0;
     if ((dx < 0 ? -dx : dx) >= 1024 || (dy < 0 ? -dy : dy) >= 512) return;
     int steps = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy);
@@ -816,7 +949,12 @@ static void exec_cmd(void) {
 
 static void xfer_pixel(u16 p) {
     if (glmode) plot1(xfer_in.x + xfer_in.cx, xfer_in.y + xfer_in.cy, p, 0, 0);   /* the picture gets the finished box below */
-    else plot(xfer_in.x + xfer_in.cx, xfer_in.y + xfer_in.cy, p, 0, 0);
+    else {   /* the queue was drained when the upload began, and nothing is queued during it: write both pictures here */
+        int x = xfer_in.x + xfer_in.cx, y = xfer_in.y + xfer_in.cy;
+        DS s = ds_now();
+        put(&s, &VR(x, y), p, 0, 0);
+        if (HS > 1) for (int j = 0; j < HS; j++) for (int i = 0; i < HS; i++) put(&s, &HV(x * HS + i, y * HS + j), p, 0, 0);
+    }
     if (++xfer_in.cx >= xfer_in.w) {
         xfer_in.cx = 0;
         if (++xfer_in.cy >= xfer_in.h) {
@@ -861,6 +999,7 @@ void gpu_write_gp0(u32 v) {
 
 u32 gpu_read(void) {
     if (xfer_out.active) {
+        if (!glmode && q_vram) hi_flush();   /* the read-back is of vram as drawn so far */
         u32 r = 0;
         for (int k = 0; k < 2; k++) {
             u16 p = VR(xfer_out.x + xfer_out.cx, xfer_out.y + xfer_out.cy);
@@ -875,7 +1014,7 @@ u32 gpu_read(void) {
 void gpu_write_gp1(u32 v) {
     u32 op = (v >> 24) & 0x3f;
     switch (op) {
-    case 0x00: gpu_init(); gl_mask_sync(); fifo_n = 0; xfer_in.active = xfer_out.active = 0; poly_line = 0; break;
+    case 0x00: if (!glmode) hi_flush(); gpu_init(); gl_mask_sync(); fifo_n = 0; xfer_in.active = xfer_out.active = 0; poly_line = 0; break;
     case 0x01: fifo_n = 0; xfer_in.active = 0; poly_line = 0; break;
     case 0x02: break;
     case 0x03: g.disp_off = v & 1; break;

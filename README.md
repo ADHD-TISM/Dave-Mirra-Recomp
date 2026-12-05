@@ -180,9 +180,13 @@ It only changes how the finished picture is enlarged, so it works at any interna
 and DLSS needs motion and depth data that a software renderer does not have.
 
 At `scale` 1 the picture is pixel-identical to the console-resolution renderer.
-At 2 and 4, polygons are drawn a second time into a larger copy of video memory
-by worker threads; textures are still sampled at their original resolution, and
-sprites, lines and movies are enlarged as blocks. The window is drawn with
+At 2 and 4, polygons are drawn a second time into a larger copy of video memory;
+textures are still sampled at their original resolution, and sprites, lines and
+movies are enlarged as blocks. Polygons and sprites are drawn by worker threads
+at every scale, the console picture included: each thread owns its own rows, and
+the drawing queue is drained before a polygon would read video memory that a
+queued one writes (or the other way round), so the picture is the same as drawn
+on one thread. The window is drawn with
 OpenGL (GDI if that is unavailable).
 
 Controllers are XInput gamepads: the first is player 1 (together with the
