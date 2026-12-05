@@ -4,7 +4,7 @@ A static recompilation of Dave Mirra Freestyle BMX: Maximum Remix (PlayStation, 
 Linux, built on your own machine from **your own disc image**. No game code or assets are in this repository or its
 releases.
 
-This repository holds the releases of Maximum Remix's own launcher and its `recomplauncher.json`, so
+This repository holds the releases of Maximum Remix's own launcher, each with its `recomplauncher.json`, so
 [RecompLauncher](https://recomplauncher.com) lists it as a game of its own. The source code, the issue tracker and the
 full documentation are in the main project:
 **[ADHD-TISM/Dave-Mirra-Recomp](https://github.com/ADHD-TISM/Dave-Mirra-Recomp)**, which also covers Dave Mirra
@@ -17,8 +17,8 @@ Freestyle BMX.
 - **By hand on Windows:** download `DaveMirraMaximumRemix-<version>-Windows-x64.zip` from [Releases](../../releases),
   unpack it into a folder of its own and run `Dave Mirra Maximum Remix.exe`. Keep the exe and its `_internal` folder
   together.
-- **By hand on Linux:** download the `.AppImage` and run it, or unpack the `.tar.xz` into a folder of its own and run
-  `Dave Mirra Maximum Remix` there.
+- **By hand on Linux:** put the `.AppImage` in a folder of its own and run it (it keeps its files next to itself), or
+  unpack the `.tar.xz` into a folder of its own and run `Dave Mirra Maximum Remix` there.
 
 The launcher downloads the build tools and the project's source into its own folder, builds the game from your disc
 and starts it.

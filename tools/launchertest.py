@@ -898,6 +898,49 @@ def products():
             dml.FROZEN = frozen
         check("remix package: a packaged launcher points to its own releases",
               "github.com/ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp/releases" in said, said)
+        check("remix package: the help text names only its game and option",
+              "--maxremix=FILE.cue" in dml.usage() and "--dmbmx" not in dml.usage() and "Maximum Remix recompilation" in dml.usage())
+        # the window: no game list, and Freestyle's disc is refused by the status line and by Build
+        fake = os.path.join(T, "freestyle.bin"); open(fake, "wb").write(b"\0" * 2352)
+        cfg = json.load(open(P.cfg)); cfg.setdefault("games", {}).setdefault("maxremix", {})["disc"] = fake
+        json.dump(cfg, open(P.cfg, "w"))
+        real_ident, real_err, real_loop = dml.identify_disc, None, tk.Tk.mainloop
+        errors, seen = [], {}
+        dml.identify_disc = lambda P, C, path: "SLUS_010.26"
+        def remix_driver(win, n=0):
+            from tkinter import messagebox
+            nonlocal real_err
+            real_err, messagebox.showerror = messagebox.showerror, lambda *a, **k: errors.append(a)
+            def walk(w):
+                yield w
+                for c in w.winfo_children(): yield from walk(c)
+            for _ in range(40): win.update(); time.sleep(0.02)
+            seen["title"] = win.title()
+            seen["box"] = [w.winfo_manager() for w in walk(win) if isinstance(w, ttk.Combobox)   # the header's game list
+                           and any(isinstance(s, ttk.Label) and str(s.cget("text")) == dml.APP_NAME for s in w.master.winfo_children())]
+            seen["texts"] = [str(w.cget("text")) for w in walk(win) if isinstance(w, ttk.Label)]
+            entry = [w for w in walk(win) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)
+                     and any(isinstance(s, ttk.Button) and str(s.cget("text")) == "Browse..." for s in w.master.winfo_children())][0]
+            win.setvar(str(entry.cget("textvariable")), os.path.join(T, "other", "freestyle.bin"))
+            other = os.path.join(T, "other"); os.makedirs(other, exist_ok=True); open(os.path.join(other, "freestyle.bin"), "wb").write(b"\0" * 2352)
+            [w for w in walk(win) if isinstance(w, ttk.Button) and str(w.cget("text")) == "Build the game"][0].invoke()
+            for _ in range(10): win.update(); time.sleep(0.02)
+            seen["disc_after"] = dml.Config(P.cfg).gget("maxremix", "disc")
+            win.destroy()
+        tk.Tk.mainloop = remix_driver
+        try:
+            dml.gui(root)
+        finally:
+            tk.Tk.mainloop, dml.identify_disc = real_loop, real_ident
+            if real_err:
+                from tkinter import messagebox
+                messagebox.showerror = real_err
+        check("remix window: its own name, no game list",
+              seen.get("title") == dml.APP_NAME and seen.get("box") and all(m == "" for m in seen["box"]), repr(seen.get("box")))
+        check("remix window: the status line refuses Freestyle's disc",
+              any("this launcher is for" in s for s in seen.get("texts", [])))
+        check("remix window: Build refuses a typed Freestyle path and keeps the chosen image",
+              any("this launcher is for" in str(a) for a in errors) and seen.get("disc_after") == fake, "%r %r" % (errors[-1:], seen.get("disc_after")))
     finally:
         dml.PRODUCT_GAMES, dml.APP_NAME, dml.RELEASES_REPO = old
     # product.txt, as build_exe.sh packs it
@@ -913,6 +956,21 @@ def products():
     else: sys._MEIPASS = real
     got.append(dml.packed_product() if real is None else "dmbmx")   # run from source: no packed files at all
     check("product.txt: maxremix, dmbmx, anything else and none", got == ["maxremix", "dmbmx", "dmbmx", "dmbmx", "dmbmx"], repr(got))
+    # one zip unpacked over the other: the program's own name wins over the shared _internal's product.txt
+    real_exe, got = sys.executable, []
+    try:
+        for text, exe in (("maxremix\n", "Dave Mirra Freestyle BMX.exe"), ("dmbmx\n", "Dave Mirra Maximum Remix.exe"),
+                          ("maxremix\n", "renamed.exe")):
+            d = os.path.join(T, "meipass-x%d" % len(got)); os.makedirs(d, exist_ok=True)
+            open(os.path.join(d, "product.txt"), "w").write(text)
+            sys._MEIPASS, sys.executable = d, os.path.join(d, exe)
+            got.append(dml.packed_product())
+    finally:
+        sys.executable = real_exe
+        if real is None: del sys._MEIPASS
+        else: sys._MEIPASS = real
+    check("product.txt: a program named as the other package is that package; a renamed one keeps product.txt",
+          got == ["dmbmx", "maxremix", "maxremix"], repr(got))
     # the two RecompLauncher files: one game each, their own repo and program, prepare and run for that game only
     for path, gid, repo, prog in ((os.path.join(here, "..", "recomplauncher.json"), "dmbmx", dml.REPO, "Dave Mirra Freestyle BMX"),
                                   (os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), "maxremix",

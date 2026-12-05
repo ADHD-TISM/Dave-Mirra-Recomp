@@ -23,16 +23,6 @@ if [ -n "$PYI_SRC" ]; then
     ${PYTHON:-python} -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
       || { echo "PyInstaller is not taken from $PYI_SRC" >&2; exit 2; }
 fi
-OUT=${DIST:-$(dirname "$0")/dist${PRODUCT:+-$PRODUCT}}   # with PRODUCT: dist-<id>, never the other package's folder
-mkdir -p "$OUT"
-OUT=$(CDPATH= cd -- "$OUT" && pwd)   # CDPATH off: the folder itself, and cd prints nothing
-CDPATH= cd -- "$(dirname -- "$0")"
-WORK=../build/launcher_pyi${PRODUCT:+-$PRODUCT}   # each package its own staging folder (product.txt, release_tag.txt)
-mkdir -p "$WORK"
-WORK=$(CDPATH= cd -- "$WORK" && pwd)
-PYINSTALLER_CONFIG_DIR="$WORK/pyi-config"   # PyInstaller's cache too: --clean must not empty the other package's
-export PYINSTALLER_CONFIG_DIR
-printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the launcher takes the newest
 # PRODUCT=<id> packs that package of the launcher (PRODUCTS in dmlauncher.py): dmbmx (the default) is Freestyle BMX with
 # both games, maxremix is Maximum Remix alone, with its own program name
 case "${PRODUCT:-dmbmx}" in
@@ -40,6 +30,17 @@ case "${PRODUCT:-dmbmx}" in
     maxremix) PROG="Dave Mirra Maximum Remix" ;;
     *) echo "unknown PRODUCT $PRODUCT (dmbmx or maxremix)" >&2; exit 2 ;;
 esac
+SUFFIX=; [ "${PRODUCT:-dmbmx}" = dmbmx ] || SUFFIX=-$PRODUCT   # the default package keeps the folders it always had
+OUT=${DIST:-$(dirname "$0")/dist$SUFFIX}   # another package: dist-<id>, never the other package's folder
+mkdir -p "$OUT"
+OUT=$(CDPATH= cd -- "$OUT" && pwd)   # CDPATH off: the folder itself, and cd prints nothing
+CDPATH= cd -- "$(dirname -- "$0")"
+WORK=../build/launcher_pyi$SUFFIX   # each package its own staging folder (product.txt, release_tag.txt)
+mkdir -p "$WORK"
+WORK=$(CDPATH= cd -- "$WORK" && pwd)
+PYINSTALLER_CONFIG_DIR="$WORK/pyi-config"   # PyInstaller's cache too: --clean must not empty the other package's
+export PYINSTALLER_CONFIG_DIR
+printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the launcher takes the newest
 printf '%s\n' "${PRODUCT:-dmbmx}" > "$WORK/product.txt"
 case "$(uname -s)" in
     Linux*)

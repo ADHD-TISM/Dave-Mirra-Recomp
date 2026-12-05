@@ -1,12 +1,16 @@
 #!/bin/sh
-# Pack a release of the launcher with recomplauncher.json beside it, for this system (RecompLauncher installs from these;
-# their names say the system and processor). Attach what it makes to the GitHub release.
-#   Windows: DaveMirraFreestyleBMX-<version>-Windows-x64.zip with "Dave Mirra Freestyle BMX.exe" and its _internal folder
+# Pack a release of the launcher with its recomplauncher.json beside it, for this system (RecompLauncher installs from
+# these; their names say the system and processor). Attach what it makes to the GitHub release. <File> and <Program>:
+# DaveMirraFreestyleBMX and "Dave Mirra Freestyle BMX" (this repo's releases), or with PRODUCT=maxremix
+# DaveMirraMaximumRemix and "Dave Mirra Maximum Remix" (released on ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp, with
+# products/maxremix/recomplauncher.json).
+#   Windows: <File>-<version>-Windows-x64.zip with "<Program>.exe" and its _internal folder
 #            (the launcher needs both: there is no exe on its own any more) and recomplauncher.json at the top
-#   Linux:   DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz, and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
-#            (github.com/AppImage/type2-runtime)> also DaveMirraFreestyleBMX-<version>-Linux-x86_64.AppImage of the same
+#   Linux:   <File>-<version>-Linux-x86_64.tar.xz, and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
+#            (github.com/AppImage/type2-runtime)> also <File>-<version>-Linux-x86_64.AppImage of the same
 #            files (needs mksquashfs). Build it on an old system (Ubuntu 22.04: glibc 2.35) so it runs on newer ones too.
-# usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist, or launcher/dist-<id> with PRODUCT; a relative one is taken from here)
+# usage: [PRODUCT=maxremix] sh launcher/release.sh v1.2.3 [out folder]
+#        (out folder: launcher/dist, or launcher/dist-maxremix; a relative one is taken from here). One at a time.
 # Needs what build_exe.sh needs.
 set -e
 V=${1:?usage: sh launcher/release.sh <version, like v1.2.3> [out folder]}
@@ -15,9 +19,6 @@ case "$V" in   # exactly the form the packed launcher takes (release_tag in dmla
     v[0-9]*) ;;
     *) echo "the version must look like v1.2.3, not $V" >&2; exit 2 ;;
 esac
-OUT=${2:-$(dirname -- "$0")/dist${PRODUCT:+-$PRODUCT}}
-mkdir -p "$OUT"
-OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # PRODUCT=maxremix packs Maximum Remix's own launcher (its RecompLauncher entry, released on its own repo):
 #   DaveMirraMaximumRemix-<version>-... with "Dave Mirra Maximum Remix(.exe)" and products/maxremix/recomplauncher.json
@@ -26,6 +27,10 @@ case "${PRODUCT:-dmbmx}" in
     maxremix) NAME="Dave Mirra Maximum Remix" FILE=DaveMirraMaximumRemix JSON="$HERE/../products/maxremix/recomplauncher.json" ;;
     *) echo "unknown PRODUCT $PRODUCT (dmbmx or maxremix)" >&2; exit 2 ;;
 esac
+SUFFIX=; [ "${PRODUCT:-dmbmx}" = dmbmx ] || SUFFIX=-$PRODUCT
+OUT=${2:-$HERE/dist$SUFFIX}
+mkdir -p "$OUT"
+OUT=$(CDPATH= cd -- "$OUT" && pwd)
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"   # the launcher's setup step then installs exactly this project version
 pack() {   # pack <archive> <files or folders...>: each at the top of a .zip (a folder with all in it) or .tar.xz
     ${PYTHON:-python} -c '

@@ -59,18 +59,34 @@ PRODUCTS = {
 }
 
 
+PROGRAM_NAMES = {"dmbmx": "Dave Mirra Freestyle BMX", "maxremix": "Dave Mirra Maximum Remix"}   # build_exe.sh's PROG
+
+
 def packed_product():
-    """The package this launcher was packed as (product.txt beside the packed files), or "dmbmx"."""
+    """The package this launcher was packed as (product.txt beside the packed files), or "dmbmx". A program still named
+    as the other package's (one zip unpacked over the other: they share _internal) is that package."""
     try:
         with open(os.path.join(getattr(sys, "_MEIPASS"), "product.txt"), encoding="ascii") as f:
             pid = f.read().strip()
-        return pid if pid in PRODUCTS else "dmbmx"
     except (OSError, TypeError, ValueError, AttributeError):
         return "dmbmx"
+    pid = pid if pid in PRODUCTS else "dmbmx"
+    stem = os.path.splitext(os.path.basename(sys.executable))[0].lower()
+    named = [k for k, n in PROGRAM_NAMES.items() if n.lower() == stem]
+    return named[0] if named else pid
 
 
 PRODUCT = packed_product()
 APP_NAME, PRODUCT_GAMES, RELEASES_REPO = PRODUCTS[PRODUCT]
+
+
+def usage():
+    """The help text, for this package: a one-game package names only its game."""
+    if not PRODUCT_GAMES:
+        return __doc__
+    return (__doc__.replace("the Dave Mirra Freestyle BMX recompilation", "the %s recompilation" % APP_NAME)
+            .replace("prepare --dmbmx=FILE.cue --maxremix=FILE.cue", "prepare " + " ".join("--%s=FILE.cue" % g for g in PRODUCT_GAMES))
+            .replace("(dmbmx, maxremix)", "(%s)" % ", ".join(PRODUCT_GAMES)))
 
 
 def default_game():
@@ -2314,7 +2330,8 @@ def make_shortcut(P, C, log):
     name = dict((i, n) for i, n, _e in game_list(P)).get(P.gid, P.gid)
     d = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "applications")
     os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, "dmrecomp-%s.desktop" % P.gid)
+    # one menu entry per package and game: the Remix package's never replaces the Freestyle package's Remix entry
+    path = os.path.join(d, "dmrecomp-%s%s.desktop" % (P.gid, "" if PRODUCT == "dmbmx" else "-" + PRODUCT))
     with open(path, "w", encoding="utf-8") as f:
         f.write(desktop_entry_text(P, game_image(disc), name))
     os.chmod(path, 0o755)
@@ -2503,8 +2520,9 @@ def open_session(root, disc=None, game=None):
             exe = identify_disc(P, C, disc)
         except OSError as e:
             raise Fail(str(e))
-        if foreign_disc(P, exe):
-            raise Fail(foreign_disc(P, exe))
+        bad = foreign_disc(P, exe)
+        if bad:
+            raise Fail(bad)
         gid = game_for_exe(P, exe)
         if gid and not game:
             select_game(P, C, gid)
@@ -2633,7 +2651,7 @@ def cli(argv):
         elif what == "shortcut":
             make_shortcut(P, C, log)
         else:
-            print(__doc__)
+            print(usage())
             return 2
     except (Fail, OSError) as e:
         print("error: %s" % e)
@@ -2836,8 +2854,9 @@ def gui(root_dir, pinned=False, notice=None):
                 exe = identify_disc(P, C, f)
             except (Fail, OSError):
                 exe = ""
-            if foreign_disc(P, exe):      # the other package's game: kept out, the image chosen before stays
-                messagebox.showerror(APP_NAME, foreign_disc(P, exe))
+            bad = foreign_disc(P, exe)
+            if bad:                       # the other package's game: kept out, the image chosen before stays
+                messagebox.showerror(APP_NAME, bad)
                 return
             gid = game_for_exe(P, exe)
             if gid and gid != P.gid:
@@ -3222,8 +3241,9 @@ def gui(root_dir, pinned=False, notice=None):
                 disc_fingerprint(d)
                 exe = identify_disc(P, C, d)
                 other = game_for_exe(P, exe)
-                if foreign_disc(P, exe):
-                    disc_msg.configure(text=foreign_disc(P, exe), foreground=pal["bad"])
+                bad = foreign_disc(P, exe)
+                if bad:
+                    disc_msg.configure(text=bad, foreground=pal["bad"])
                 elif other and other != P.gid:
                     disc_msg.configure(text="This image is %s: choose it in the game list at the top." % dict(
                         (i, n) for i, n, _e in game_list(P)).get(other, other), foreground=pal["bad"])

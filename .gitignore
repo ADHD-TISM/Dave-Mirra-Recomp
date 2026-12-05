@@ -26,6 +26,7 @@ dist/
 .code-review-graph/
 .serena/
 launcher/dist/
+launcher/dist-*/
 __pycache__/
 launcher/tools/
 launcher/project/

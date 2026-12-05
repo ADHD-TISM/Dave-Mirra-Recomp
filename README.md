@@ -258,7 +258,12 @@ program `Dave Mirra Maximum Remix`, the files `DaveMirraMaximumRemix-<version>-.
 button, like this one's, takes the newest). The launcher in this repository's
 releases still offers both games in its own window. Up to v1.2.8 Maximum Remix was a second game in the Freestyle BMX
 entry: its saves stay in that entry's `maxremix` folder (Saves and settings); copy that folder into the new entry's
-before its first Play to keep them. `sh launcher/release.sh <version>` packs `recomplauncher.json`
+before its first Play to keep them. The old entry's built `maxremix` folders stay in its install until removed by hand.
+An AppImage keeps its folders next to itself, so give each package's AppImage a folder of its own.
+Releasing Maximum Remix: push this repository's tag first (its setup installs this repository's source at that tag),
+then `PRODUCT=maxremix sh launcher/release.sh <the same version>` and attach the files to the same version's release
+on the Maximum Remix repository; RecompLauncher reads `recomplauncher.json` from those files. That repository holds
+`products/maxremix/README.md` as its README and a copy of this repository's `LICENSE`. `sh launcher/release.sh <version>` packs `recomplauncher.json`
 next to the launcher: on Windows into `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
 on Linux into `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `APPIMAGE_RUNTIME=<the AppImage type 2
 runtime>`, an AppImage of the same files (build it on Ubuntu 22.04 or another system with glibc 2.35 or older, so it runs
