@@ -972,12 +972,13 @@ def products():
     check("product.txt: a program named as the other package is that package; a renamed one keeps product.txt",
           got == ["dmbmx", "maxremix", "maxremix"], repr(got))
     # the two RecompLauncher files: one game each, their own repo and program, prepare and run for that game only
-    for path, gid, repo, prog in ((os.path.join(here, "..", "recomplauncher.json"), "dmbmx", dml.REPO, "Dave Mirra Freestyle BMX"),
+    # input ids are RecompLauncher's key for the disc a player picked: never change a shipped one (Freestyle: "bmx")
+    for path, gid, repo, prog, inp in ((os.path.join(here, "..", "recomplauncher.json"), "dmbmx", dml.REPO, "Dave Mirra Freestyle BMX", "bmx"),
                                   (os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), "maxremix",
-                                   dml.PRODUCTS["maxremix"][2], "Dave Mirra Maximum Remix")):
+                                   dml.PRODUCTS["maxremix"][2], "Dave Mirra Maximum Remix", "game")):
         m = json.load(open(path, encoding="utf-8"))
         ins = [i["id"] for i in m["inputs"]]
-        ok = (m["repo"] == repo and "games" not in m and len(ins) == 1
+        ok = (m["repo"] == repo and "games" not in m and ins == [inp]
               and m["start"]["program"] == [prog + ".exe", prog] and m["prepare"]["program"] == [prog + ".exe", prog]
               and m["prepare"]["args"] == ["prepare", "--%s={input:%s}" % (gid, ins[0])]
               and m["start"]["args"] == ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
