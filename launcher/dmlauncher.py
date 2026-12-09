@@ -49,7 +49,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/Dave-Mirra-Recomp"   # the project's source and its version tags, for every package of the launcher
-LAUNCHER_VERSION = "16"
+LAUNCHER_VERSION = "17"
 # The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
 # the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
 # product.txt); run from source, or packed without one, it is the first: Freestyle BMX, offering both games as before.
