@@ -1069,6 +1069,30 @@ def setup_step():
             said = str(e)
         check("setup step: Play without a built game removes the prepared marker",
               "not built" in said and not os.path.exists(marker), said)
+        # run with the game and its disc both gone: exit 4, and the marker still goes
+        open(marker, "w").write("v\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = dml.cli(["--root", root, "--game", "dmbmx", "--disc", os.path.join(root, "gone.cue"), "run"])
+        check("setup step: run with the game and its disc gone exits 4 and removes the marker",
+              rc == dml.RUN_NOT_STARTED and not os.path.exists(marker), repr(rc))
+        # the same game twice is refused before anything changes
+        open(marker, "w").write("v\n")
+        try:
+            dml.prepare(root, ["--dmbmx=" + img, "--dmbmx=" + img])
+            said = "accepted"
+        except dml.Fail as e:
+            said = str(e)
+        check("setup step: the same game given twice is refused, the marker untouched",
+              "twice" in said and os.path.isfile(marker), said)
+        # the disc check knows the games without the downloaded project's list (it may be cut short)
+        real_all = dml.all_games
+        dml.all_games = lambda P: [g for g in dml.BUILTIN_GAMES if g[0] == "dmbmx"]
+        dml.identify_disc = lambda P, C, path: "SLUS_013.47"
+        try:
+            why = dml.disc_problem(P, C, "maxremix", img)
+        finally:
+            dml.all_games = real_all
+        check("setup step: Remix's disc is fine for Remix even when the project lists only Freestyle", why is None, repr(why))
     finally:
         for k, v in saved.items():
             setattr(dml, k, v)

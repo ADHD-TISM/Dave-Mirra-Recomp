@@ -708,6 +708,7 @@ def install_toolchain(P, log):
 # Games the launcher knows by name before the project is downloaded; the project's games/*.json have the details.
 BUILTIN_GAMES = [("dmbmx", "Dave Mirra Freestyle BMX", "SLUS_010.26"),
                  ("maxremix", "Dave Mirra Freestyle BMX: Maximum Remix", "SLUS_013.47")]
+BUILTIN_IDS = [i for i, _n, _e in BUILTIN_GAMES]
 
 
 def load_profiles(P):
@@ -2550,16 +2551,19 @@ def clear_prepared(P):
 
 def disc_problem(P, C, gid, disc):
     """None, or why disc is not an image this launcher can build gid from, in words for the player."""
-    name = dict((i, n) for i, n, _e in all_games(P)).get(gid, gid)
+    # the games this launcher knows itself, not the downloaded project's list: that may be missing or cut short, and
+    # setup is what puts it right
+    name = dict((i, n) for i, n, _e in BUILTIN_GAMES).get(gid, gid)
     try:
         disc_fingerprint(disc)          # missing, not raw 2352-byte sectors, not a CHD this reads
         exe = identify_disc(P, C, disc)
     except (Fail, OSError) as e:
         return "%s. Choose your %s disc image." % (str(e).rstrip("."), name)
-    if game_for_exe(P, exe) != gid:   # also the other package's game: all_games names it
+    found = [(i, n) for i, n, e in BUILTIN_GAMES if exe and e.lower() == exe.lower()]
+    if not found or found[0][0] != gid:   # also the other package's game
         if not exe:
             return "This image is not a PlayStation game disc. Choose your %s disc image." % name
-        other = dict((e.lower(), n) for _i, n, e in all_games(P)).get(exe.lower()) or "a disc with %s on it" % exe
+        other = found[0][1] if found else "a disc with %s on it" % exe
         return "This image is %s, not %s. Choose your %s disc image." % (other, name, name)
     return None
 
@@ -2577,6 +2581,8 @@ def prepare(root, argv):
         if a == "--accept-downloads":
             accept = True
         elif eq and name in games and value:
+            if name in [g for g, _d in picks]:
+                raise Fail("prepare: --%s is given twice" % name)
             picks.append((name, value))
         else:
             raise Fail("prepare: not understood: %s (use %s, --accept-downloads)" % (a, ", ".join("--%s=FILE" % g for g in games)))
@@ -2618,6 +2624,7 @@ def prepare(root, argv):
     for i, (gid, disc) in enumerate(picks):
         P, C, _note = open_session(root, disc, gid)
         lo, name = 0.3 + i * span, names.get(gid, gid)
+        clear_prepared(P)   # again, right before this game's build (taken away for all of them above too)
         try:   # a .chd damaged past what identifying it read shows here, while it is written out
             write_out_chd(disc, log, lambda: say(lo, "Writing out your disc image for %s" % name))
         except Fail as e:
@@ -2654,6 +2661,10 @@ def cli(argv):
             data = next(it, None)
         else:
             cmd.append(a)
+    if cmd[:1] == ["run"] and game in BUILTIN_IDS:   # a build that is gone is never "set up", whatever else fails below
+        gone = Paths(root or default_root(), game)
+        if not os.path.isfile(gone.exe):
+            clear_prepared(gone)
     try:
         P, C, note = open_session(root, disc, game)
     except Fail as e:
