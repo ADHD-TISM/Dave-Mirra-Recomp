@@ -1024,6 +1024,12 @@ def setup_step():
         why = dml.disc_problem(P, C, "dmbmx", img)
         check("setup step: an image that cannot be read says so in plain words",
               bool(why) and why.startswith("disc.bin could not be read (Permission denied).") and "Errno" not in why, repr(why))
+        def bin_locked(P, C, path):   # the .cue reads, its track does not: the reason names the track
+            raise PermissionError(13, "Permission denied", os.path.join(root, "track 1.bin"))
+        dml.identify_disc = bin_locked
+        why = dml.disc_problem(P, C, "dmbmx", img)
+        check("setup step: a locked track behind a readable image is named, not the image",
+              bool(why) and why.startswith("track 1.bin could not be read"), repr(why))
         # prepare: the wrong disc is a wrong-input line for the manifest's input id, exit 2, nothing downloaded; an image
         # remembered from before that has gone bad does not get in the way of checking the one given
         cfg = json.load(open(P.cfg)) if os.path.isfile(P.cfg) else {}
@@ -1066,7 +1072,8 @@ def setup_step():
             rc = dml.prepare(root, ["--dmbmx=" + img])
         last = out.getvalue().splitlines()[-1:]
         check("setup step: a disc image that fails while written out is a wrong-input line",
-              rc == 2 and last and last[0].startswith("wrong-input bmx disc.chd is damaged") and not os.path.exists(marker), repr((rc, last)))
+              rc == 2 and last and last[0].startswith("wrong-input bmx disc.chd is damaged")
+              and last[0].endswith("(the USA release, SLUS-01026).") and not os.path.exists(marker), repr((rc, last)))
         # Play with the game gone takes the marker away, so RecompLauncher sets the game up again
         open(marker, "w").write("v\n")
         Pg = dml.Paths(root, "dmbmx")
@@ -1113,14 +1120,16 @@ def setup_step():
         try:
             with contextlib.redirect_stdout(out):
                 rc = dml.prepare(root, ["--maxremix=" + img])   # no consent: exit 3, saying why
+            open(rmarker, "w").write("old\n")                 # again: the download run itself must take it away
             with contextlib.redirect_stdout(io.StringIO()):
                 dml.prepare(root, ["--maxremix=" + img, "--accept-downloads"])
         except dml.Fail:
             pass
         finally:
             dml.load_profiles = real_lp
-        check("setup step: a project without the chosen game, no consent: exit 3, 'downloaded again'",
-              rc == 3 and "downloaded again" in out.getvalue(), repr((rc, out.getvalue()[-90:])))
+        check("setup step: a project without the chosen game, no consent: exit 3, 'downloaded again', by its name",
+              rc == 3 and "downloaded again (it has no Dave Mirra Freestyle BMX: Maximum Remix)" in out.getvalue(),
+              repr((rc, out.getvalue()[-120:])))
         check("setup step: a project without the chosen game is downloaded again (force)",
               calls[:1] and calls[0].get("force") is True, repr(calls))
         check("setup step: the marker is gone before the download (a failed one leaves no 'set up')",

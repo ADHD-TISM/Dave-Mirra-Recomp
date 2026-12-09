@@ -2552,20 +2552,26 @@ def clear_prepared(P):
         pass
 
 
+def disc_ask(gid):
+    """What a wrong-input reason ends with: which disc image to choose instead."""
+    name = dict((i, n) for i, n, _e in BUILTIN_GAMES).get(gid, gid)
+    serial = dict((i, e) for i, _n, e in BUILTIN_GAMES).get(gid, "").replace("_", "-").replace(".", "")
+    return "Choose your %s disc image (the USA release, %s)." % (name, serial)
+
+
 def disc_problem(P, C, gid, disc):
     """None, or why disc is not an image this launcher can build gid from, in words for the player."""
     # the games this launcher knows itself, not the downloaded project's list: that may be missing or cut short, and
     # setup is what puts it right
     name = dict((i, n) for i, n, _e in BUILTIN_GAMES).get(gid, gid)
-    serial = dict((i, e) for i, _n, e in BUILTIN_GAMES).get(gid, "").replace("_", "-").replace(".", "")
-    ask = "Choose your %s disc image (the USA release, %s)." % (name, serial)
+    ask = disc_ask(gid)
     try:
         disc_fingerprint(disc)          # missing, not raw 2352-byte sectors, not a CHD this reads
         exe = identify_disc(P, C, disc)
     except Fail as e:
         return "%s. %s" % (str(e).rstrip("."), ask)
-    except OSError as e:                # there, but not readable: locked, no permission, a drive error
-        return "%s could not be read (%s). %s" % (os.path.basename(disc), e.strerror or e, ask)
+    except OSError as e:                # there, but not readable (the .cue, or its .bin): locked, no permission, a drive error
+        return "%s could not be read (%s). %s" % (os.path.basename(e.filename or disc), e.strerror or e, ask)
     found = [(i, n) for i, n, e in BUILTIN_GAMES if exe and e.lower() == exe.lower()]
     if not found or found[0][0] != gid:   # also the other package's game
         if not exe:
@@ -2617,7 +2623,8 @@ def prepare(root, argv):
     lacking = [g for g, _d in picks if g not in load_profiles(P)]   # a project cut short: download it again
     if not (toolchain_ok(P) and project_ok(P)) or (lacking and not accept):
         if not accept:
-            what = ("the project has to be downloaded again (it has no %s)" % ", ".join(lacking)
+            what = ("the project has to be downloaded again (it has no %s)" % ", ".join(
+                        dict((i, n) for i, n, _e in BUILTIN_GAMES).get(g, g) for g in lacking)
                     if toolchain_ok(P) and project_ok(P) else "the build tools and the project are not downloaded yet")
             print("%s, and --accept-downloads was not given" % what, flush=True)
             return 3
@@ -2640,7 +2647,7 @@ def prepare(root, argv):
         try:   # a .chd damaged past what identifying it read shows here, while it is written out
             write_out_chd(disc, log, lambda: say(lo, "Writing out your disc image for %s" % name))
         except Fail as e:
-            return wrong(gid, "%s. Choose your %s disc image." % (str(e).rstrip("."), name))
+            return wrong(gid, "%s. %s" % (str(e).rstrip("."), disc_ask(gid)))
         say(lo, "Translating %s from your disc" % name)
         generate(P, C, disc, log)
         say(lo + span * 0.2, "Building %s" % name)

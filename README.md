@@ -27,9 +27,10 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
 3. Without RecompLauncher: download the launcher from the
    [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases), start it and pick your disc image. The
    first time, press Download on the Update tab, then Build; after that, Play. Since v1.2.10 the zip holds one folder,
-   `Dave Mirra Freestyle BMX`, with the launcher in it. Updating an install made from v1.2.9 or older by hand: unpack
-   the new zip, then move the new folder's contents into your old folder (replacing the old launcher files), so it
-   keeps your `tools`, `project`, `work`, `game` (your saves and settings), `launcher.json` and `Dave Mirra BMX` folder.
+   `Dave Mirra Freestyle BMX`, with the launcher in it. Updating an install made from v1.2.9 or older by hand: delete
+   the old `_internal` folder and the old launcher program, unpack the new zip, then move the new folder's contents
+   into your old folder. It keeps your `tools`, `project`, `work`, `game` (your saves and settings), `launcher.json`
+   and `Dave Mirra BMX` folder.
 
 ## Games
 
