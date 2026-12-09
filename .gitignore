@@ -1,5 +1,6 @@
 build/
 gen/
+gen.new/
 disc/
 *.bin
 *.cue

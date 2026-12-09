@@ -46,13 +46,23 @@ psx_fn psx_lookup(u32 a) {
     return NULL;
 }
 
-static void log_miss(u32 a) {
-    const char *mod = "unknown";
+/* Writes the address to missing_entries.txt, once a run. Returns whether it lies in a loaded module. */
+static int log_miss(u32 a) {
+    static u32 seen[4096]; static unsigned nseen;
+    const char *mod = NULL;
     for (unsigned k = 0; k < sizeof modules / sizeof *modules; k++)
         if (a >= *modules[k].base && a < *modules[k].end && module_present(&modules[k])) { mod = modules[k].name; break; }
+    for (unsigned k = 0; k < nseen; k++) if (seen[k] == a) return mod != NULL;
+    if (nseen < sizeof seen / sizeof *seen) seen[nseen++] = a;
     FILE *f = fopen("missing_entries.txt", "a");
-    if (f) { fprintf(f, "%s %08x # ra=%08x\n", mod, a, R[31]); fclose(f); }
+    if (f) { fprintf(f, "%s %08x # ra=%08x\n", mod ? mod : "unknown", a, R[31]); fclose(f); }
+    return mod != NULL;
 }
+
+/* interp.c: with RECOMP_DISCOVER=1 a missing function is interpreted, so one run finds them all */
+int interp_on(void);
+int interp_plausible(u32 a);
+void psx_interp(u32 pc);
 
 void psx_call(u32 a) {
     u32 p = a & 0x1fffffffu;
@@ -69,7 +79,9 @@ void psx_call(u32 a) {
     }
     psx_fn f = psx_lookup(a);
     if (f) { f(); return; }
-    log_miss(a);
+    if (interp_on() && interp_plausible(a)) {
+        if (log_miss(a)) { psx_interp(a); return; }
+    } else log_miss(a);
     host_fatal("No recompiled function at %08X (ra=%08X).\n"
                "Added to missing_entries.txt; append it to the module's extra_*.txt "
                "and re-run tools/regen.sh.", a, R[31]);

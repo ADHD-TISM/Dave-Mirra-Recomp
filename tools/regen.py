@@ -9,7 +9,7 @@ that go with it, the overlay load address and the entry-point lists. Without
 main-EXE functions only reachable from overlays become entries too. Also writes
 <out>/game.h, which the runtime includes to learn which game it was built for.
 """
-import glob, json, os, shutil, subprocess, sys
+import filecmp, glob, json, os, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -36,6 +36,24 @@ def lines(path):
             return [l.rstrip('\r\n') for l in f]
     except OSError:
         return []
+
+
+def sync(new, out):
+    """Make the files of `out` those of `new`, without touching the ones that are the same, and drop `new`."""
+    os.makedirs(out, exist_ok=True)
+    names = os.listdir(new)
+    for n in os.listdir(out):
+        if n not in names and os.path.isfile(os.path.join(out, n)):
+            os.remove(os.path.join(out, n))
+    changed = 0
+    for n in names:
+        src, dst = os.path.join(new, n), os.path.join(out, n)
+        if not (os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False)):
+            os.replace(src, dst)
+            os.utime(dst)   # newer than any object already built from the old text
+            changed += 1
+    shutil.rmtree(new, ignore_errors=True)
+    return changed, len(names)
 
 
 def main(argv):
@@ -66,6 +84,7 @@ def main(argv):
     py = [sys.executable, '-I', os.path.join(ROOT, 'tools', 'recomp.py')]
     base = g['overlay_base']
     ovl = g['overlays']
+    final, gen = gen, gen + '.new'   # translated here first: only files that changed go to <out>, so only they are compiled again
     shutil.rmtree(gen, ignore_errors=True)
     os.makedirs(gen)
     xref = os.path.join(gen, 'xref_main.txt')
@@ -120,7 +139,8 @@ def main(argv):
             f.write('#define GAME_NEAR_CLIP 1\n')
         if g.get('vertex_y'):    # [add, shift]: the game writes a corner's y as (y + add) >> shift before the GPU gets it (near clipping)
             f.write('#define GAME_VERTEX_Y_ADD %d\n#define GAME_VERTEX_Y_SHIFT %d\n' % (int(g['vertex_y'][0]), int(g['vertex_y'][1])))
-    print('translated %s (%s)' % (g['name'], g['serial']))
+    changed, total = sync(gen, final)
+    print('translated %s (%s): %d of %d files changed' % (g['name'], g['serial'], changed, total))
     return 0
 
 

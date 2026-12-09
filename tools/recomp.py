@@ -147,11 +147,88 @@ def find_jump_table(exe, i):
         a -= 4
     return None
 
+def find_jump_table_far(exe, i):
+    """For the tables find_jump_table does not get: the search of the PS2 recompiler
+    (recomp_ee.py). The bound must test the case index, the `lui` can be far up the
+    function, and without a bound the table is read as long as its targets stay
+    between the stack set-ups before and after the jump, i.e. in this function."""
+    def frame(a, step):
+        for _ in range(0x1000):
+            w = exe.word(a)
+            if w is None or (w >> 16 == 0x27bd and w & 0x8000): break
+            a += step
+        return a
+    reg = i.rs
+    lw = None; n = None; luis = []; addius = {}; idx = None
+    a = i.a - 4
+    for _ in range(24):
+        w = exe.word(a)
+        if w is None: break
+        j = Insn(a, w)
+        if lw is None:
+            if j.op == 35 and j.rt == reg: lw = j
+        else:
+            if j.op == 15: luis.append(j)
+            elif j.op == 9 and j.rs == j.rt: addius.setdefault(j.rt, j)
+            elif j.op == 0 and (w & 63) == 0 and idx is None: idx = (w >> 16) & 31   # sll rd, rt, 2: rt is the case index
+            # the bound must test the case index, not some other value nearby
+            elif j.op == 11 and n is None and (idx is None or j.rs == idx): n = j.imm
+        a -= 4
+    if lw is None: return None
+    infer = not n          # no sltiu bound in front: count the table itself
+    if infer: n = 256; lo_a, hi_a = frame(i.a, -4), frame(i.a, 4)
+    def table(base):
+        out = []
+        for idx in range(n):
+            t = exe.word(base + 4 * idx)
+            if t is None or not exe.inside(t) or abs(t - i.a) > 0x20000 or (infer and not lo_a <= t < hi_a): break
+            out.append(t)
+        if infer: return out if len(out) >= 2 else None
+        return out if len(out) == n else None
+    best = None
+    for l in luis:
+        lo = addius[l.rt].simm if l.rt in addius and addius[l.rt].a > l.a else 0
+        t = table(((l.imm << 16) + lo + lw.simm) & 0xffffffff)
+        if t and (best is None or len(t) > len(best)): best = t
+    if best: return best
+    cands = {lw.rs}
+    a = lw.a - 4
+    for _ in range(6):
+        w = exe.word(a)
+        if w is None: break
+        if (w >> 26) == 0 and (w & 0x7ff) == 0x21 and ((w >> 11) & 31) == lw.rs:
+            cands |= {(w >> 21) & 31, (w >> 16) & 31}; break
+        a -= 4
+    a = lw.a - 4
+    for _ in range(600):
+        w = exe.word(a)
+        if w is None: break
+        j = Insn(a, w)
+        if j.op == 9 and j.rt in cands and j.rs not in (0, 29):
+            # the base register's lui can be far up the function (a callee-saved
+            # s-register loaded once): walk back
+            # to it, giving up if something else writes that register first
+            for b in range(a - 4, a - 4 * 2000, -4):
+                w2 = exe.word(b)
+                if w2 is None: break
+                l = Insn(b, w2)
+                if l.op == 15 and l.rt == j.rs:
+                    t = table(((l.imm << 16) + j.simm + lw.simm) & 0xffffffff)
+                    if t: return t
+                    break
+                wr = l.rd if l.op == 0 else l.rt
+                if wr == j.rs and l.op not in (40, 41, 43, 1, 2, 3, 4, 5, 6, 7, 42, 46, 50, 58): break
+        a -= 4
+    return None
+
 def analyse(exe, entry, entries):
     f = Func(entry)
     work = [entry]
+    slots = set()      # delay slots, so far reached only through their branch
     while work:
         a = work.pop()
+        # a branch into the delay slot of a jump also runs what follows the slot
+        if a in slots: slots.discard(a); a += 4
         while True:
             if a in f.addrs or not exe.inside(a): break
             w = exe.word(a); i = Insn(a, w)
@@ -168,6 +245,7 @@ def analyse(exe, entry, entries):
             k = kind(i)
             if k is None:
                 a += 4; continue
+            if a + 4 not in f.addrs: slots.add(a + 4)
             f.addrs.add(a + 4)  # delay slot
             if k == 'b':
                 t = btarget(i); f.labels.add(t); work.append(t)
@@ -188,13 +266,12 @@ def analyse(exe, entry, entries):
                 f.labels.add(t); work.append(t); break
             if k == 'jr':
                 if i.rs != 31:
-                    tab = find_jump_table(exe, i)
+                    tab = find_jump_table(exe, i) or find_jump_table_far(exe, i)
                     if tab:
                         f.tables[a] = tab
                         for t in tab:
                             f.labels.add(t); work.append(t)
                 break
-    # a label on a delay slot needs the following instruction too
     return f
 
 WEAK = set()
@@ -452,6 +529,44 @@ def gen_func(exe, f, entries, out, P, ext):
 
 NL = chr(10)
 
+# --- output files -------------------------------------------------------------
+# Adding one function must not recompile the whole game, so:
+#  - a function's file depends on its address alone (SHARD bytes of code per file),
+#    so a new function never moves the others to another file;
+#  - each file declares only the functions it calls, not the whole list;
+#  - a file whose text did not change is left alone, with its old time stamp.
+SHARD = 0x4000
+
+def write_changed(path, text):
+    try:
+        with open(path, encoding='utf-8') as f:
+            if f.read() == text: return False
+    except (OSError, UnicodeDecodeError): pass
+    with open(path, 'w', encoding='utf-8') as f: f.write(text)
+    return True
+
+def write_shards(out_dir, stem, include, keys, body):
+    """body(entry) -> lines of C. Returns (files, files written)."""
+    import re
+    shards = {}
+    for e in keys: shards.setdefault(e // SHARD * SHARD, []).append(e)
+    names = set(); wrote = 0
+    for lo, es in sorted(shards.items()):
+        out = []
+        for e in es: out += body(e)
+        text = NL.join(out)
+        decl = sorted(set(re.findall(r'\b([a-z]\w*_[0-9a-f]{8})\((?:void)?\)', text)))
+        head = [f'#include "{include}"', '#if defined(__GNUC__)',
+                '#pragma GCC diagnostic ignored "-Wunused-label"',
+                '#pragma GCC diagnostic ignored "-Wunused-variable"', '#endif']
+        head += [f'void {d}(void);' for d in decl] + ['', '']
+        name = f'{stem}_{lo:08x}.c'; names.add(name)
+        wrote += write_changed(os.path.join(out_dir, name), NL.join(head) + text)
+    for old in os.listdir(out_dir):   # files of an earlier run (or of the old numbered layout) would define functions twice
+        if re.fullmatch(re.escape(stem) + r'_(\d{3}|[0-9a-f]{8})\.c', old) and old not in names: os.remove(os.path.join(out_dir, old))
+    return len(names), wrote
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -518,19 +633,13 @@ def main():
         for c in f.calls:
             if c not in entries and c not in ext: unresolved.add(c)
     open(os.path.join(a.out_dir, f'{P}_unresolved.txt'), 'w').write(''.join(f'{e:08x}'+NL for e in sorted(unresolved)))
-    per = 150
-    nfiles = 0
-    for n in range(0, len(keys), per):
-        out = [f'#include "{P}_funcs.h"', '#if defined(__GNUC__)',
-               '#pragma GCC diagnostic ignored "-Wunused-label"',
-               '#pragma GCC diagnostic ignored "-Wunused-variable"', '#endif', '']
-        for e in keys[n:n + per]:
-            n0 = len(out)
-            gen_func(exe, funcs[e], entries, out, P, ext)
-            if e in a.fullcost:   # timing loops that must not be sped up by the CPU assist
-                out[n0:] = [l.replace('  CYC(', '  CYCF(') for l in out[n0:]]
-        open(os.path.join(a.out_dir, f'{P}_{nfiles:03d}.c'), 'w').write(NL.join(out))
-        nfiles += 1
+    def body(e):
+        out = []
+        gen_func(exe, funcs[e], entries, out, P, ext)
+        if e in a.fullcost:   # timing loops that must not be sped up by the CPU assist
+            out = [l.replace('  CYC(', '  CYCF(') for l in out]
+        return out
+    nfiles, _ = write_shards(a.out_dir, P, 'psx.h', keys, body)
     tab = [f'#include "{P}_funcs.h"', f'const psx_func_entry {P}_table[] = {{']
     for e in keys: tab.append(f'  {{ 0x{e:08x}u, {P}_{e:08x} }},')
     tab.append('};')
