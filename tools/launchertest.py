@@ -1108,6 +1108,19 @@ def setup_step():
             dml.load_profiles = real_lp
         check("setup step: a project without the chosen game is downloaded again (force)",
               calls[:1] and calls[0].get("force") is True, repr(calls))
+        # ... also when the build tools have to be downloaded first
+        real_tc, calls[:] = dml.toolchain_ok, []
+        dml.load_profiles = lambda P: {"dmbmx": {"id": "dmbmx", "name": "Dave Mirra Freestyle BMX", "exe": "SLUS_010.26"}}
+        dml.toolchain_ok = lambda P: False
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                dml.prepare(root, ["--maxremix=" + img, "--accept-downloads"])
+        except dml.Fail:
+            pass
+        finally:
+            dml.load_profiles, dml.toolchain_ok = real_lp, real_tc
+        check("setup step: ... also when the build tools are downloaded first",
+              calls[:1] and calls[0].get("force") is True, repr(calls))
         # run with no --game: the remembered game's marker goes when its build is gone
         cfg = json.load(open(P.cfg)); cfg["game"] = "dmbmx"; json.dump(cfg, open(P.cfg, "w"))
         open(marker, "w").write("v\n")

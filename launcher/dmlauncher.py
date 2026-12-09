@@ -2613,7 +2613,7 @@ def prepare(root, argv):
         say(0.01, "Downloading the C compiler")
         install_toolchain(P, log)
         say(0.25, "Downloading the project")
-        install_project(P, C, log, want=release_tag())
+        install_project(P, C, log, force=bool(lacking), want=release_tag())
     elif accept:   # a packaged release builds its own project version, also when the player goes back to an older one
         if WINDOWS and not sdl_win_ok(P):   # build tools from before SDL2 came along (or an older SDL release)
             install_sdl_win(P, log)
