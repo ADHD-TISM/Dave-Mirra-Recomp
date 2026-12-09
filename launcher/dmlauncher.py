@@ -2533,6 +2533,29 @@ def open_session(root, disc=None, game=None):
 
 
 PREPARE_GAMES = ("dmbmx", "maxremix")
+# The input id each game's disc has in its recomplauncher.json (the "wrong-input <id>" line names it). RecompLauncher
+# keeps a player's pick under that id: a shipped one never changes.
+PREPARE_INPUTS = {"dmbmx": "bmx", "maxremix": "game"}
+PREPARED = "prepared"   # left in game/<id>/ by a finished setup step: recomplauncher.json's prepare.done
+
+
+def disc_problem(P, C, gid, disc):
+    """None, or why disc is not an image this launcher can build gid from, in words for the player."""
+    name = dict((i, n) for i, n, _e in all_games(P)).get(gid, gid)
+    try:
+        disc_fingerprint(disc)          # missing, not raw 2352-byte sectors, not a CHD this reads
+        exe = identify_disc(P, C, disc)
+    except (Fail, OSError) as e:
+        return "%s. Choose your %s disc image." % (str(e).rstrip("."), name)
+    bad = foreign_disc(P, exe)
+    if bad:
+        return bad
+    if game_for_exe(P, exe) != gid:
+        if not exe:
+            return "This image is not a PlayStation game disc. Choose your %s disc image." % name
+        other = dict((e.lower(), n) for _i, n, e in all_games(P)).get(exe.lower()) or "a disc with %s on it" % exe
+        return "This image is %s, not %s. Choose your %s disc image." % (other, name, name)
+    return None
 
 
 def prepare(root, argv):
@@ -2559,7 +2582,12 @@ def prepare(root, argv):
         with lock:
             print("progress %.3f %s" % (min(max(f, 0.0), 1.0), text), flush=True)
     log = lambda s: print(s, flush=True)
-    P, C, _note = open_session(root, picks[0][1], picks[0][0])
+    P, C, _note = open_session(root, None, picks[0][0])
+    for gid, disc in picks:   # a wrong image goes back to its row on RecompLauncher's setup screen, before any download
+        why = disc_problem(P, C, gid, disc)
+        if why:
+            print("wrong-input %s %s" % (PREPARE_INPUTS.get(gid, gid), why), flush=True)
+            return 2
     if not (toolchain_ok(P) and project_ok(P)):
         if not accept:
             print("the build tools and the project are not downloaded yet, and --accept-downloads was not given", flush=True)
@@ -2579,12 +2607,17 @@ def prepare(root, argv):
     for i, (gid, disc) in enumerate(picks):
         P, C, _note = open_session(root, disc, gid)
         lo, name = 0.3 + i * span, names.get(gid, gid)
+        done = os.path.join(P.game, PREPARED)   # recomplauncher.json's prepare.done: gone until this build has finished
+        if os.path.exists(done):
+            os.remove(done)
         write_out_chd(disc, log, lambda: say(lo, "Writing out your disc image for %s" % name))
         say(lo, "Translating %s from your disc" % name)
         generate(P, C, disc, log)
         say(lo + span * 0.2, "Building %s" % name)
         compile_game(P, C, log, lambda d, n, lo=lo, name=name:
                      say(lo + span * (0.2 + 0.8 * d / max(n, 1)), "Building %s (%d of %d files)" % (name, d, n)))
+        with open(done, "w", encoding="ascii") as f:
+            f.write("%s\n" % (C.get("tag") or ""))   # the project version it was built from
     say(1, "Ready to play")
     return 0
 

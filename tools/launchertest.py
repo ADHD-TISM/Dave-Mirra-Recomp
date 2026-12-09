@@ -372,7 +372,13 @@ def new_paths():
     fake = os.path.join(E, "fake.bin"); open(fake, "wb").write(bytes(2352 * 20))
     check("prepare: a word it does not know gives exit 1", dml.cli(["--root", E, "prepare", "--bogus"]) == 1)
     check("prepare: no disc gives exit 1", dml.cli(["--root", E, "prepare"]) == 1)
-    check("prepare: downloads needed but not allowed give exit 3", dml.cli(["--root", E, "prepare", "--dmbmx=" + fake]) == 3)
+    check("prepare: an image with no game on it gives exit 2 (wrong-input)", dml.cli(["--root", E, "prepare", "--dmbmx=" + fake]) == 2)
+    real_ident = dml.identify_disc
+    dml.identify_disc = lambda P, C, path: "SLUS_010.26"   # the fake image read as Freestyle's disc
+    try:
+        check("prepare: downloads needed but not allowed give exit 3", dml.cli(["--root", E, "prepare", "--dmbmx=" + fake]) == 3)
+    finally:
+        dml.identify_disc = real_ident
     # run: the words after it go to the game, the game's exit code comes back, --data is where it runs
     open(P.exe, "wb").write(b"")
     seen = {}
@@ -982,12 +988,66 @@ def products():
               and m["start"]["program"] == [prog + ".exe", prog] and m["prepare"]["program"] == [prog + ".exe", prog]
               and m["prepare"]["args"] == ["prepare", "--%s={input:%s}" % (gid, ins[0])]
               and m["start"]["args"] == ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
+              and m["prepare"]["done"] == ["{install}/game/%s/%s" % (gid, dml.PREPARED)]
               and all(s.startswith("{data}/%s/" % gid) for s in m["saves"]))
         check("recomplauncher.json for %s: one game, its own repo, program, setup and saves" % gid, ok, path)
     a = json.load(open(os.path.join(here, "..", "recomplauncher.json"), encoding="utf-8"))
     b = json.load(open(os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), encoding="utf-8"))
     same = [k for k in ("settings", "folders", "actions", "exit_codes", "looks", "system") if a.get(k) != b.get(k)]
     check("the two recomplauncher.json files have the same settings and the rest", not same, repr(same))
+
+def setup_step():
+    """RecompLauncher's setup step: a wrong image is a "wrong-input <id>" line (before any download), and the prepared
+    marker of prepare.done is there only after a finished build."""
+    import io, contextlib
+    root = os.path.join(T, "setupstep"); os.makedirs(root, exist_ok=True)
+    img = os.path.join(root, "disc.bin"); open(img, "wb").write(b"\0" * 2352)
+    saved = {k: getattr(dml, k) for k in ("identify_disc", "toolchain_ok", "project_ok", "generate", "compile_game",
+                                          "write_out_chd", "install_toolchain", "install_project", "install_sdl_win")}
+    fetched = []
+    try:
+        dml.install_toolchain = dml.install_project = dml.install_sdl_win = lambda *a, **k: fetched.append(a)
+        P = dml.Paths(root); C = dml.Config(P.cfg)
+        for exe, gid, want in (("SLUS_010.26", "dmbmx", None), ("SLUS_013.47", "dmbmx", "Maximum Remix, not"),
+                               ("SLUS_999.99", "maxremix", "SLUS_999.99"), ("", "dmbmx", "not a PlayStation game disc")):
+            dml.identify_disc = lambda P, C, path, exe=exe: exe
+            why = dml.disc_problem(P, C, gid, img)
+            check("setup step: %s for %s: %s" % (exe or "no game", gid, want or "fine"),
+                  (why is None) if want is None else (bool(why) and want in why), repr(why))
+        why = dml.disc_problem(P, C, "dmbmx", os.path.join(root, "gone.cue"))
+        check("setup step: a missing image says so and asks for the disc", bool(why) and "not found" in why
+              and why.endswith("Choose your Dave Mirra Freestyle BMX disc image."), repr(why))
+        # prepare: the wrong disc is a wrong-input line for the manifest's input id, exit 2, nothing downloaded
+        dml.identify_disc = lambda P, C, path: "SLUS_013.47"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = dml.prepare(root, ["--dmbmx=" + img, "--accept-downloads"])
+        lines = out.getvalue().splitlines()
+        check("setup step: prepare with Remix's disc for Freestyle: wrong-input bmx, exit 2, no download",
+              rc == 2 and lines[-1:] and lines[-1].startswith("wrong-input bmx This image is") and not fetched, repr((rc, lines[-1:], fetched)))
+        # the marker: removed before the build, written only when it finished
+        dml.identify_disc = lambda P, C, path: "SLUS_010.26"
+        dml.toolchain_ok = dml.project_ok = lambda P: True
+        dml.write_out_chd = dml.generate = lambda *a, **k: None
+        marker = os.path.join(root, "game", "dmbmx", dml.PREPARED)
+        os.makedirs(os.path.dirname(marker), exist_ok=True); open(marker, "w").write("old\n")
+        def broken(*a, **k):
+            raise dml.Fail("the compiler stopped")
+        dml.compile_game = broken
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                dml.prepare(root, ["--dmbmx=" + img])
+            failed = False
+        except dml.Fail:
+            failed = True
+        check("setup step: a build cut short leaves no prepared marker", failed and not os.path.exists(marker))
+        dml.compile_game = lambda *a, **k: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = dml.prepare(root, ["--dmbmx=" + img])
+        check("setup step: a finished build leaves the prepared marker", rc == 0 and os.path.isfile(marker))
+    finally:
+        for k, v in saved.items():
+            setattr(dml, k, v)
 
 tk.Tk.mainloop = driver
 dml.gui(T)
@@ -1001,5 +1061,6 @@ one_folder()
 watch_or_job()
 sdl_and_settings()
 products()
+setup_step()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

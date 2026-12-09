@@ -279,7 +279,10 @@ The player picks their disc image there; its setup step runs
 `"Dave Mirra Freestyle BMX.exe" prepare --dmbmx=<.cue> --accept-downloads` (Maximum Remix: `"Dave Mirra Maximum
 Remix.exe" prepare --maxremix=<.cue> ...`), which downloads the
 compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the game without a
-window and prints `progress <0 to 1> <text>` lines. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
+window and prints `progress <0 to 1> <text>` lines. It checks each disc image first: one that is missing, unreadable,
+or another game's prints `wrong-input <input id> <reason>` and exits with 2 before anything is downloaded, so
+RecompLauncher's setup screen asks for that disc again. A finished build leaves `game/<id>/prepared`, the file
+`prepare.done` names, so RecompLauncher knows the game is built. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
 --disc <.cue> --data <folder> [game options]`, which starts the game, waits for it and exits with the game's own code
 (0 when quit, 1 on a fatal error), or with 4 when it cannot start the game (not built, or the disc image has moved).
 When RecompLauncher's Close Game ends the launcher, the game closes as by its close button (it is ended 10 seconds later

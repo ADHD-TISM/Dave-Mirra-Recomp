@@ -22,6 +22,7 @@
     "program": ["Dave Mirra Freestyle BMX.exe", "Dave Mirra Freestyle BMX"],
     "args": ["prepare", "--dmbmx={input:bmx}"],
     "label": "Translating the game's code from your disc and building it",
+    "done": ["{install}/game/dmbmx/prepared"],
     "options": [
       {
         "id": "downloads",
