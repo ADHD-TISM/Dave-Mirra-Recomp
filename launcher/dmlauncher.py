@@ -2545,7 +2545,7 @@ def clear_prepared(P):
     """Take away the game's prepare.done marker: RecompLauncher then sets the game up again before it plays."""
     try:
         os.remove(os.path.join(P.game, PREPARED))
-    except FileNotFoundError:
+    except OSError:   # not there; or held: then a build or a run says what is wrong, not this
         pass
 
 
@@ -2605,7 +2605,8 @@ def prepare(root, argv):
             return wrong(gid, why)
     for gid, _disc in picks:   # being set up again: prepare.done comes back only when this run's build has finished
         clear_prepared(Paths(P.root, gid))
-    if not (toolchain_ok(P) and project_ok(P)):
+    lacking = [g for g, _d in picks if g not in load_profiles(P)]   # a project cut short: download it again
+    if not (toolchain_ok(P) and project_ok(P)) or (lacking and not accept):
         if not accept:
             print("the build tools and the project are not downloaded yet, and --accept-downloads was not given", flush=True)
             return 3
@@ -2618,7 +2619,7 @@ def prepare(root, argv):
             install_sdl_win(P, log)
         want = release_tag()
         say(0.25, ("Getting project version %s" % want) if want else "Checking for a newer project version")
-        install_project(P, C, log, want=want)
+        install_project(P, C, log, force=bool(lacking), want=want)
     names = dict((i, n) for i, n, _e in game_list(P))
     span = 0.7 / len(picks)
     for i, (gid, disc) in enumerate(picks):
@@ -2661,8 +2662,10 @@ def cli(argv):
             data = next(it, None)
         else:
             cmd.append(a)
-    if cmd[:1] == ["run"] and game in BUILTIN_IDS:   # a build that is gone is never "set up", whatever else fails below
-        gone = Paths(root or default_root(), game)
+    if cmd[:1] == ["run"]:   # a build that is gone is never "set up", whatever else fails below
+        top = root or default_root()
+        gid = game if game in BUILTIN_IDS else Config(Paths(top).cfg).game
+        gone = Paths(top, gid)
         if not os.path.isfile(gone.exe):
             clear_prepared(gone)
     try:

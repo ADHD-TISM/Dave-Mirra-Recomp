@@ -1003,7 +1003,8 @@ def setup_step():
     root = os.path.join(T, "setupstep"); os.makedirs(root, exist_ok=True)
     img = os.path.join(root, "disc.bin"); open(img, "wb").write(b"\0" * 2352)
     saved = {k: getattr(dml, k) for k in ("identify_disc", "toolchain_ok", "project_ok", "generate", "compile_game",
-                                          "write_out_chd", "install_toolchain", "install_project", "install_sdl_win")}
+                                          "write_out_chd", "install_toolchain", "install_project", "install_sdl_win",
+                                          "load_profiles")}
     fetched = []
     try:
         dml.install_toolchain = dml.install_project = dml.install_sdl_win = lambda *a, **k: fetched.append(a)
@@ -1032,6 +1033,7 @@ def setup_step():
         # the marker: removed before the build, written only when it finished
         dml.identify_disc = lambda P, C, path: "SLUS_010.26"
         dml.toolchain_ok = dml.project_ok = lambda P: True
+        dml.load_profiles = lambda P: {i: {"id": i, "name": n, "exe": e} for i, n, e in dml.BUILTIN_GAMES}
         dml.write_out_chd = dml.generate = lambda *a, **k: None
         marker = os.path.join(root, "game", "dmbmx", dml.PREPARED)
         os.makedirs(os.path.dirname(marker), exist_ok=True); open(marker, "w").write("old\n")
@@ -1093,6 +1095,26 @@ def setup_step():
         finally:
             dml.all_games = real_all
         check("setup step: Remix's disc is fine for Remix even when the project lists only Freestyle", why is None, repr(why))
+        # ... and a project like that is downloaded again before the build
+        real_lp, calls = dml.load_profiles, []
+        dml.load_profiles = lambda P: {"dmbmx": {"id": "dmbmx", "name": "Dave Mirra Freestyle BMX", "exe": "SLUS_010.26"}}
+        dml.install_project = lambda *a, **k: calls.append(k) or (_ for _ in ()).throw(dml.Fail("stop here"))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                dml.prepare(root, ["--maxremix=" + img, "--accept-downloads"])
+        except dml.Fail:
+            pass
+        finally:
+            dml.load_profiles = real_lp
+        check("setup step: a project without the chosen game is downloaded again (force)",
+              calls[:1] and calls[0].get("force") is True, repr(calls))
+        # run with no --game: the remembered game's marker goes when its build is gone
+        cfg = json.load(open(P.cfg)); cfg["game"] = "dmbmx"; json.dump(cfg, open(P.cfg, "w"))
+        open(marker, "w").write("v\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = dml.cli(["--root", root, "--disc", os.path.join(root, "gone.cue"), "run"])
+        check("setup step: run with no --game removes the remembered game's marker when its build is gone",
+              rc == dml.RUN_NOT_STARTED and not os.path.exists(marker), repr(rc))
     finally:
         for k, v in saved.items():
             setattr(dml, k, v)
