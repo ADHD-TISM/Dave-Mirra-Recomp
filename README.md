@@ -267,8 +267,10 @@ An AppImage keeps its folders next to itself, so give each package's AppImage a 
 Releasing Maximum Remix: push this repository's tag first (its setup installs this repository's source at that tag),
 then `PRODUCT=maxremix sh launcher/release.sh <the same version>` and attach the files to the same version's release
 on the Maximum Remix repository; RecompLauncher reads `recomplauncher.json` from those files. That repository holds
-`products/maxremix/README.md` as its README and a copy of this repository's `LICENSE`. `sh launcher/release.sh <version>` packs `recomplauncher.json`
-next to the launcher: on Windows into `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
+`products/maxremix/README.md` as its README and a copy of this repository's `LICENSE`.
+`sh launcher/release.sh <version>` packs `recomplauncher.json` next to the launcher, in one folder named after the
+program (`Dave Mirra Freestyle BMX`, or `Dave Mirra Maximum Remix`), so the two games unpacked by hand never share a
+folder; RecompLauncher unwraps that folder. On Windows it packs `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
 on Linux into `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `APPIMAGE_RUNTIME=<the AppImage type 2
 runtime>`, an AppImage of the same files (build it on Ubuntu 22.04 or another system with glibc 2.35 or older, so it runs
 on newer ones; the packaged Linux launcher runs the code translator with the system's `python3`, and an AppImage started

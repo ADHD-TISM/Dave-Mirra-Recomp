@@ -4,9 +4,10 @@
 # DaveMirraFreestyleBMX and "Dave Mirra Freestyle BMX" (this repo's releases), or with PRODUCT=maxremix
 # DaveMirraMaximumRemix and "Dave Mirra Maximum Remix" (released on ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp, with
 # products/maxremix/recomplauncher.json).
-#   Windows: <File>-<version>-Windows-x64.zip with "<Program>.exe" and its _internal folder
-#            (the launcher needs both: there is no exe on its own any more) and recomplauncher.json at the top
-#   Linux:   <File>-<version>-Linux-x86_64.tar.xz, and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
+#   Windows: <File>-<version>-Windows-x64.zip: one folder "<Program>" with "<Program>.exe", its _internal folder
+#            (the launcher needs both: there is no exe on its own any more) and recomplauncher.json
+#   Linux:   <File>-<version>-Linux-x86_64.tar.xz (one folder "<Program>" with the program and recomplauncher.json),
+#            and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
 #            (github.com/AppImage/type2-runtime)> also <File>-<version>-Linux-x86_64.AppImage of the same
 #            files (needs mksquashfs). Build it on an old system (Ubuntu 22.04: glibc 2.35) so it runs on newer ones too.
 # usage: [PRODUCT=maxremix] sh launcher/release.sh v1.2.3 [out folder]
@@ -59,9 +60,19 @@ os.replace(out + ".tmp", out)
 ' "$@"
     echo "packed $1"
 }
+folder() {   # folder <files or folders...>: copies them into a new folder named $NAME; prints that folder
+    F=$(mktemp -d)/$NAME
+    mkdir -p "$F"
+    cp -R "$@" "$F/"
+    printf '%s\n' "$F"
+}
+# The .zip and .tar.xz hold one folder named after the program, so the two packages unpacked by hand never share a
+# folder (their _internal would mix). RecompLauncher unwraps a single folder at the top of a release, as it always has.
 case "$(uname -s)" in
     Linux*)
-        pack "$OUT/$FILE-$V-Linux-x86_64.tar.xz" "$OUT/$NAME" "$JSON"
+        F=$(folder "$OUT/$NAME" "$JSON")
+        pack "$OUT/$FILE-$V-Linux-x86_64.tar.xz" "$F"
+        rm -rf "$(dirname "$F")"
         if [ -n "$APPIMAGE_RUNTIME" ]; then
             A=$(mktemp -d)/AppDir
             mkdir -p "$A"
@@ -82,5 +93,7 @@ case "$(uname -s)" in
             echo "packed $IMG"
         fi ;;
     *)
-        pack "$OUT/$FILE-$V-Windows-x64.zip" "$OUT/$NAME.exe" "$OUT/_internal" "$JSON" ;;
+        F=$(folder "$OUT/$NAME.exe" "$OUT/_internal" "$JSON")
+        pack "$OUT/$FILE-$V-Windows-x64.zip" "$F"
+        rm -rf "$(dirname "$F")" ;;
 esac
