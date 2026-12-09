@@ -91,7 +91,7 @@ case "$(uname -s)" in
             echo "packed $IMG"
         fi ;;
     *)
-        [ -n "$(ls -A "$OUT/_internal" 2>/dev/null)" ] || { echo "$OUT/_internal is missing or empty" >&2; exit 2; }
+        [ -n "$(find "$OUT/_internal" -type f 2>/dev/null | head -n 1)" ] || { echo "$OUT/_internal is missing or has no files" >&2; exit 2; }
         cp -Rp "$OUT/$NAME.exe" "$OUT/_internal" "$JSON" "$F/"
         pack "$OUT/$FILE-$V-Windows-x64.zip" "$F" ;;
 esac

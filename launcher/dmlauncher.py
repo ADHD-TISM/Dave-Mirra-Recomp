@@ -2385,7 +2385,10 @@ def identify_disc(P, C, path):
         cached = exes[0] if exes else ""
         with C.lock:
             C.d.setdefault("ident", {})[fp] = cached
-            C.save()
+            try:
+                C.save()
+            except OSError:   # only a cache: a settings file that cannot be written does not make the disc wrong
+                pass
     return cached
 
 
