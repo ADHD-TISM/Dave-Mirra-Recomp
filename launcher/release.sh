@@ -60,19 +60,17 @@ os.replace(out + ".tmp", out)
 ' "$@"
     echo "packed $1"
 }
-folder() {   # folder <files or folders...>: copies them into a new folder named $NAME; prints that folder
-    F=$(mktemp -d)/$NAME
-    mkdir -p "$F"
-    cp -R "$@" "$F/"
-    printf '%s\n' "$F"
-}
 # The .zip and .tar.xz hold one folder named after the program, so the two packages unpacked by hand never share a
 # folder (their _internal would mix). RecompLauncher unwraps a single folder at the top of a release, as it always has.
+# The folder is put together here, in this shell (set -e stops at a failed copy), and removed however the script ends.
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+F=$STAGE/$NAME
+mkdir "$F"
 case "$(uname -s)" in
     Linux*)
-        F=$(folder "$OUT/$NAME" "$JSON")
+        cp -Rp "$OUT/$NAME" "$JSON" "$F/"   # -p: the program keeps its exec bit in the .tar.xz whatever the umask
         pack "$OUT/$FILE-$V-Linux-x86_64.tar.xz" "$F"
-        rm -rf "$(dirname "$F")"
         if [ -n "$APPIMAGE_RUNTIME" ]; then
             A=$(mktemp -d)/AppDir
             mkdir -p "$A"
@@ -93,7 +91,6 @@ case "$(uname -s)" in
             echo "packed $IMG"
         fi ;;
     *)
-        F=$(folder "$OUT/$NAME.exe" "$OUT/_internal" "$JSON")
-        pack "$OUT/$FILE-$V-Windows-x64.zip" "$F"
-        rm -rf "$(dirname "$F")" ;;
+        cp -Rp "$OUT/$NAME.exe" "$OUT/_internal" "$JSON" "$F/"
+        pack "$OUT/$FILE-$V-Windows-x64.zip" "$F" ;;
 esac

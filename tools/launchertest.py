@@ -1017,7 +1017,11 @@ def setup_step():
         why = dml.disc_problem(P, C, "dmbmx", os.path.join(root, "gone.cue"))
         check("setup step: a missing image says so and asks for the disc", bool(why) and "not found" in why
               and why.endswith("Choose your Dave Mirra Freestyle BMX disc image."), repr(why))
-        # prepare: the wrong disc is a wrong-input line for the manifest's input id, exit 2, nothing downloaded
+        # prepare: the wrong disc is a wrong-input line for the manifest's input id, exit 2, nothing downloaded; an image
+        # remembered from before that has gone bad does not get in the way of checking the one given
+        cfg = json.load(open(P.cfg)) if os.path.isfile(P.cfg) else {}
+        cfg.setdefault("games", {}).setdefault("dmbmx", {})["disc"] = os.path.join(root, "moved-away.cue")
+        json.dump(cfg, open(P.cfg, "w"))
         dml.identify_disc = lambda P, C, path: "SLUS_013.47"
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -1045,6 +1049,26 @@ def setup_step():
         with contextlib.redirect_stdout(io.StringIO()):
             rc = dml.prepare(root, ["--dmbmx=" + img])
         check("setup step: a finished build leaves the prepared marker", rc == 0 and os.path.isfile(marker))
+        # a .chd that fails while it is written out goes back to its row too, and leaves no marker
+        def damaged(*a, **k):
+            raise dml.Fail("disc.chd is damaged or not complete (hunk 12)")
+        dml.write_out_chd = damaged
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = dml.prepare(root, ["--dmbmx=" + img])
+        last = out.getvalue().splitlines()[-1:]
+        check("setup step: a disc image that fails while written out is a wrong-input line",
+              rc == 2 and last and last[0].startswith("wrong-input bmx disc.chd is damaged") and not os.path.exists(marker), repr((rc, last)))
+        # Play with the game gone takes the marker away, so RecompLauncher sets the game up again
+        open(marker, "w").write("v\n")
+        Pg = dml.Paths(root, "dmbmx")
+        try:
+            dml.play(Pg, dml.Config(Pg.cfg), img, lambda s: None)
+            said = "started"
+        except dml.Fail as e:
+            said = str(e)
+        check("setup step: Play without a built game removes the prepared marker",
+              "not built" in said and not os.path.exists(marker), said)
     finally:
         for k, v in saved.items():
             setattr(dml, k, v)
