@@ -2557,17 +2557,21 @@ def disc_problem(P, C, gid, disc):
     # the games this launcher knows itself, not the downloaded project's list: that may be missing or cut short, and
     # setup is what puts it right
     name = dict((i, n) for i, n, _e in BUILTIN_GAMES).get(gid, gid)
+    serial = dict((i, e) for i, _n, e in BUILTIN_GAMES).get(gid, "").replace("_", "-").replace(".", "")
+    ask = "Choose your %s disc image (the USA release, %s)." % (name, serial)
     try:
         disc_fingerprint(disc)          # missing, not raw 2352-byte sectors, not a CHD this reads
         exe = identify_disc(P, C, disc)
-    except (Fail, OSError) as e:
-        return "%s. Choose your %s disc image." % (str(e).rstrip("."), name)
+    except Fail as e:
+        return "%s. %s" % (str(e).rstrip("."), ask)
+    except OSError as e:                # there, but not readable: locked, no permission, a drive error
+        return "%s could not be read (%s). %s" % (os.path.basename(disc), e.strerror or e, ask)
     found = [(i, n) for i, n, e in BUILTIN_GAMES if exe and e.lower() == exe.lower()]
     if not found or found[0][0] != gid:   # also the other package's game
         if not exe:
-            return "This image is not a PlayStation game disc. Choose your %s disc image." % name
+            return "This image is not a PlayStation game disc. %s" % ask
         other = found[0][1] if found else "a disc with %s on it" % exe
-        return "This image is %s, not %s. Choose your %s disc image." % (other, name, name)
+        return "This image is %s, not %s. %s" % (other, name, ask)
     return None
 
 
@@ -2575,8 +2579,9 @@ def prepare(root, argv):
     """The setup step for RecompLauncher (recomplauncher.json): no window, nothing asked. --dmbmx=FILE and
     --maxremix=FILE are the disc images (.cue) to build those games from; --accept-downloads allows downloading the
     build tools and the project's source, which the player agreed to on the setup screen. Prints lines
-    "progress <0 to 1> <text>". Returns 0 when every game given is built (or already was), 3 when the downloads are
-    needed but not allowed; a failure raises Fail."""
+    "progress <0 to 1> <text>". Returns 0 when every game given is built (or already was), 2 after a line
+    "wrong-input <input id> <reason>" when a disc image is wrong (checked first; a damaged .chd can also show while it
+    is written out), 3 when the downloads are needed but not allowed; any other failure raises Fail."""
     picks, accept = [], False
     games = [g for g in PREPARE_GAMES if not PRODUCT_GAMES or g in PRODUCT_GAMES]   # this package's games only
     for a in argv:
@@ -2598,8 +2603,9 @@ def prepare(root, argv):
             print("progress %.3f %s" % (min(max(f, 0.0), 1.0), text), flush=True)
     log = lambda s: print(s, flush=True)
     wrong = lambda gid, why: print("wrong-input %s %s" % (PREPARE_INPUTS.get(gid, gid), why), flush=True) or 2
-    # A wrong image goes back to its row on RecompLauncher's setup screen, before any download. No session yet: that
-    # would look at the images remembered from before, and one of those gone bad must not hide the one given now.
+    # A wrong image goes back to its row on RecompLauncher's setup screen, before any download. No session yet:
+    # opening one remembers the image (C.set("disc")) and migrates or makes folders, none of which a wrong image
+    # should do. A wrong image leaves the last build's prepare.done marker alone: that build is still whole.
     P = Paths(root or default_root(), picks[0][0])
     C = Config(P.cfg)
     for gid, disc in picks:
@@ -2611,7 +2617,9 @@ def prepare(root, argv):
     lacking = [g for g, _d in picks if g not in load_profiles(P)]   # a project cut short: download it again
     if not (toolchain_ok(P) and project_ok(P)) or (lacking and not accept):
         if not accept:
-            print("the build tools and the project are not downloaded yet, and --accept-downloads was not given", flush=True)
+            what = ("the project has to be downloaded again (it has no %s)" % ", ".join(lacking)
+                    if toolchain_ok(P) and project_ok(P) else "the build tools and the project are not downloaded yet")
+            print("%s, and --accept-downloads was not given" % what, flush=True)
             return 3
         say(0.01, "Downloading the C compiler")
         install_toolchain(P, log)

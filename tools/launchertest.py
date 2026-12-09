@@ -984,7 +984,7 @@ def products():
                                    dml.PRODUCTS["maxremix"][2], "Dave Mirra Maximum Remix", "game")):
         m = json.load(open(path, encoding="utf-8"))
         ins = [i["id"] for i in m["inputs"]]
-        ok = (m["repo"] == repo and "games" not in m and ins == [inp]
+        ok = (m["repo"] == repo and "games" not in m and ins == [inp] and dml.PREPARE_INPUTS[gid] == inp
               and m["start"]["program"] == [prog + ".exe", prog] and m["prepare"]["program"] == [prog + ".exe", prog]
               and m["prepare"]["args"] == ["prepare", "--%s={input:%s}" % (gid, ins[0])]
               and m["start"]["args"] == ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
@@ -1017,7 +1017,13 @@ def setup_step():
                   (why is None) if want is None else (bool(why) and want in why), repr(why))
         why = dml.disc_problem(P, C, "dmbmx", os.path.join(root, "gone.cue"))
         check("setup step: a missing image says so and asks for the disc", bool(why) and "not found" in why
-              and why.endswith("Choose your Dave Mirra Freestyle BMX disc image."), repr(why))
+              and why.endswith("Choose your Dave Mirra Freestyle BMX disc image (the USA release, SLUS-01026)."), repr(why))
+        def locked(P, C, path):
+            raise PermissionError(13, "Permission denied", path)
+        dml.identify_disc = locked
+        why = dml.disc_problem(P, C, "dmbmx", img)
+        check("setup step: an image that cannot be read says so in plain words",
+              bool(why) and why.startswith("disc.bin could not be read (Permission denied).") and "Errno" not in why, repr(why))
         # prepare: the wrong disc is a wrong-input line for the manifest's input id, exit 2, nothing downloaded; an image
         # remembered from before that has gone bad does not get in the way of checking the one given
         cfg = json.load(open(P.cfg)) if os.path.isfile(P.cfg) else {}
@@ -1071,8 +1077,10 @@ def setup_step():
             said = str(e)
         check("setup step: Play without a built game removes the prepared marker",
               "not built" in said and not os.path.exists(marker), said)
-        # run with the game and its disc both gone: exit 4, and the marker still goes
+        # run with the game and its disc both gone: exit 4, and the marker still goes (the real disc check, so the
+        # session fails and only run's own clear can take the marker away)
         open(marker, "w").write("v\n")
+        dml.identify_disc = saved["identify_disc"]
         with contextlib.redirect_stdout(io.StringIO()):
             rc = dml.cli(["--root", root, "--game", "dmbmx", "--disc", os.path.join(root, "gone.cue"), "run"])
         check("setup step: run with the game and its disc gone exits 4 and removes the marker",
@@ -1099,15 +1107,24 @@ def setup_step():
         real_lp, calls = dml.load_profiles, []
         dml.load_profiles = lambda P: {"dmbmx": {"id": "dmbmx", "name": "Dave Mirra Freestyle BMX", "exe": "SLUS_010.26"}}
         dml.install_project = lambda *a, **k: calls.append(k) or (_ for _ in ()).throw(dml.Fail("stop here"))
+        rmarker = os.path.join(root, "game", "maxremix", dml.PREPARED)
+        os.makedirs(os.path.dirname(rmarker), exist_ok=True); open(rmarker, "w").write("old\n")
+        out = io.StringIO()
         try:
+            with contextlib.redirect_stdout(out):
+                rc = dml.prepare(root, ["--maxremix=" + img])   # no consent: exit 3, saying why
             with contextlib.redirect_stdout(io.StringIO()):
                 dml.prepare(root, ["--maxremix=" + img, "--accept-downloads"])
         except dml.Fail:
             pass
         finally:
             dml.load_profiles = real_lp
+        check("setup step: a project without the chosen game, no consent: exit 3, 'downloaded again'",
+              rc == 3 and "downloaded again" in out.getvalue(), repr((rc, out.getvalue()[-90:])))
         check("setup step: a project without the chosen game is downloaded again (force)",
               calls[:1] and calls[0].get("force") is True, repr(calls))
+        check("setup step: the marker is gone before the download (a failed one leaves no 'set up')",
+              not os.path.exists(rmarker))
         # ... also when the build tools have to be downloaded first
         real_tc, calls[:] = dml.toolchain_ok, []
         dml.load_profiles = lambda P: {"dmbmx": {"id": "dmbmx", "name": "Dave Mirra Freestyle BMX", "exe": "SLUS_010.26"}}

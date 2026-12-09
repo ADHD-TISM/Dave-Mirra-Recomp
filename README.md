@@ -26,7 +26,10 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
    game from your disc (a few minutes; on Windows it downloads a C compiler, a small Python and SDL2 for gamepads, about 200 MB).
 3. Without RecompLauncher: download the launcher from the
    [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases), start it and pick your disc image. The
-   first time, press Download on the Update tab, then Build; after that, Play.
+   first time, press Download on the Update tab, then Build; after that, Play. Since v1.2.10 the zip holds one folder,
+   `Dave Mirra Freestyle BMX`, with the launcher in it. Updating an install made from v1.2.9 or older by hand: unpack
+   the new zip, then move the new folder's contents into your old folder (replacing the old launcher files), so it
+   keeps your `tools`, `project`, `work`, `game` (your saves and settings), `launcher.json` and `Dave Mirra BMX` folder.
 
 ## Games
 
@@ -280,7 +283,8 @@ The player picks their disc image there; its setup step runs
 Remix.exe" prepare --maxremix=<.cue> ...`), which downloads the
 compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the game without a
 window and prints `progress <0 to 1> <text>` lines. It checks each disc image first: one that is missing, unreadable,
-or another game's prints `wrong-input <input id> <reason>` and exits with 2 before anything is downloaded, so
+or another game's prints `wrong-input <input id> <reason>` and exits with 2 before anything is downloaded (a damaged
+`.chd` can also show later, while it is written out), so
 RecompLauncher's setup screen asks for that disc again. A finished build leaves `game/<id>/prepared`, the file
 `prepare.done` names, so RecompLauncher knows the game is built. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
 --disc <.cue> --data <folder> [game options]`, which starts the game, waits for it and exits with the game's own code

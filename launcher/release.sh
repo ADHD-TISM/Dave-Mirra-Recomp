@@ -67,6 +67,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 F=$STAGE/$NAME
 mkdir "$F"
+chmod 755 "$F"   # the folder players unpack, whatever this shell's umask
 case "$(uname -s)" in
     Linux*)
         cp -Rp "$OUT/$NAME" "$JSON" "$F/"   # -p: the program keeps its exec bit in the .tar.xz whatever the umask
