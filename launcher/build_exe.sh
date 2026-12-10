@@ -48,8 +48,32 @@ case "$(uname -s)" in
           --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." --add-data "$WORK/product.txt:." \
           --distpath "$OUT" --workpath "$WORK" --specpath "$WORK" dmlauncher.py ;;
     *)
+        # Windows version info (product, company, version) in the exe: without it, CrowdStrike flagged both programs on
+        # VirusTotal. The numbers are RELEASE_TAG's first three (v1.2.10 -> 1.2.10.0), each 65535 at most (Windows' limit);
+        # without a tag, 0.0.0.0.
+        NUMS=$(printf '%s\n' "$RELEASE_TAG" | sed 's/^v//; s/[^0-9.].*//' | awk -F. '{for (i = 1; i <= 3; i++) if ($i > 65535) exit 1; printf "%d, %d, %d, 0", $1, $2, $3}') \
+          || { echo "$RELEASE_TAG: Windows version numbers go up to 65535" >&2; exit 2; }
+        VER=$(printf '%s\n' "$NUMS" | sed 's/, /./g')
+        cat > "$WORK/version_info.txt" <<EOF
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($NUMS), prodvers=($NUMS), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'RJ45'),
+      StringStruct('FileDescription', '$PROG'),
+      StringStruct('FileVersion', '$VER'),
+      StringStruct('InternalName', '$PROG'),
+      StringStruct('LegalCopyright', 'Copyright (c) 2026 RJ45. MIT License.'),
+      StringStruct('OriginalFilename', '$PROG.exe'),
+      StringStruct('ProductName', '$PROG'),
+      StringStruct('ProductVersion', '$VER')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+EOF
         rm -rf "$WORK/onedir"
         ${PYTHON:-python} -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
+          --version-file "$WORK/version_info.txt" \
           --icon "$(pwd)/icon.ico" --add-data "$(pwd)/icon.ico:." --add-data "$WORK/release_tag.txt:." --add-data "$WORK/product.txt:." \
           --distpath "$WORK/onedir" --workpath "$WORK" --specpath "$WORK" dmlauncher.py
         # PyInstaller makes <dist>/<name>/<name>.exe + _internal; put both at the top of OUT, replacing an older build

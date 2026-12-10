@@ -303,9 +303,12 @@ Started without these words, the launcher opens its window as before.
 
 For a Windows release, build PyInstaller's bootloader from source first, so the launcher does not carry the prebuilt
 one that virus scanners flag in many other programs: `sh launcher/build_bootloader.sh` (downloads the pinned PyInstaller
-source from PyPI, about 4.4 MB, checks its SHA-256 and builds it with MinGW-w64 gcc), then
-`PYI_SRC=build/pyinstaller-src/pyinstaller-6.22.3 sh launcher/release.sh <version>`. On VirusTotal the v1.2.4 launcher
-built this way was flagged by 1 engine of 66.
+source from PyPI, about 4.4 MB, checks its SHA-256 and builds it with Microsoft's compiler: Visual Studio or its Build
+Tools, with the C++ tools), then
+`PYI_SRC=build/pyinstaller-src-msvc/pyinstaller-6.22.3 sh launcher/release.sh <version>`. `COMPILER=gcc` before the first
+command builds with MinGW-w64 gcc instead, into `build/pyinstaller-src`. On VirusTotal (test builds, 2026-12-09), 1
+engine flagged each `.zip` with Microsoft's and 2 with gcc; 2 flagged each program either way. The program also carries
+Windows version information, with `<version>`'s first three numbers.
 
 ### Recomp Achievements
 
