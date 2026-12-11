@@ -6,7 +6,7 @@
 # bootloader there with Microsoft's compiler (Visual Studio or its Build Tools, with the C++ tools; PyInstaller's build
 # finds it). COMPILER=gcc builds with MinGW-w64 gcc instead, as before (put its bin folder first in PATH), into
 # ../build/pyinstaller-src. Then build with that source tree:
-#   PYI_SRC=<OUT>/pyinstaller-6.22.3 sh launcher/release.sh v1.2.5
+#   PYI_SRC=<OUT>/pyinstaller-6.22.3 sh launcher/build_exe.sh
 # usage: [COMPILER=gcc] sh launcher/build_bootloader.sh [OUT]
 set -e
 V=6.22.3

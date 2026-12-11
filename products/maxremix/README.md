@@ -20,7 +20,7 @@ Freestyle BMX.
   unpack the zip (one folder, `Dave Mirra Maximum Remix`) and run `dmlauncher.py` in it. Releases up to v1.2.11 had a
   program, `Dave Mirra Maximum Remix.exe`, that does the same. Updating such an install by hand: delete its old
   program and `_internal` folder, then move the new folder's contents into it; your `tools`, `project`, `work`, `game`
-  (saves and settings) and `launcher.json` stay.
+  (saves and settings), `launcher.json` and `Dave Mirra BMX` folder stay.
 - **By hand on Linux:** put the `.AppImage` in a folder of its own and run it (it keeps its files next to itself), or
   unpack the `.tar.xz` (it holds the folder `Dave Mirra Maximum Remix`) and run `Dave Mirra Maximum Remix` there.
   Updating a `.tar.xz` install from v1.2.9 or older: unpack the new one somewhere else, then move the new folder's

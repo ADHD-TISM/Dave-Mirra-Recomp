@@ -37,6 +37,10 @@ OUT=$(CDPATH= cd -- "$OUT" && pwd)
 case "$(uname -s)" in
     Linux*) ;;
     *)  w() { cygpath -w "$1" 2>/dev/null || echo "$1"; }   # Windows paths for Windows' Python
+        # players' setup downloads the project at this tag: it must be the commit packed (TRY_RELEASE=1: a test zip only)
+        if [ "$TRY_RELEASE" != 1 ] && [ "$(git -C "$HERE/.." rev-parse -q --verify "$V^{commit}")" != "$(git -C "$HERE/.." rev-parse HEAD)" ]; then
+            echo "tag $V is not on HEAD: tag the commit to release first (TRY_RELEASE=1 packs a test zip)" >&2; exit 2
+        fi
         [ -n "$PY_EMBED_ZIP" ] || { echo "set PY_EMBED_ZIP to python.org's python-3.12.8-embed-amd64.zip (the Python the zip ships)" >&2; exit 2; }
         ${PYTHON:-python} -I "$(w "$HERE/mkrelease.py")" "${PRODUCT:-dmbmx}" "$V" "$(w "$OUT")" --python-zip "$(w "$PY_EMBED_ZIP")"
         exit 0 ;;

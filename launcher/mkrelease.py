@@ -20,7 +20,9 @@ No program of ours is in it: the PyInstaller program it replaces drew generic vi
 packages stay PyInstaller programs (build_exe.sh); recomplauncher.json starts both ("-I {install}/dmlauncher.py"
 first, which the Linux program leaves out).
 
-dmlauncher.py and icon.ico are taken as committed (git show HEAD:...), so an edit not committed never ships.
+Every file of this repository in the zip (dmlauncher.py, icon.ico, recomplauncher.json, LICENSE), and the Python pin
+checked, is taken as committed (git show HEAD:...), so an edit not committed never ships. release.sh checks that the
+version's tag is on HEAD.
 
 usage: python -I launcher/mkrelease.py <product> <tag> <out folder> (--python-zip ZIP | --python-dir DIR)
   --python-zip: the embeddable zip from python.org; its SHA-256 must be the one dmlauncher.py pins (PY_SHA256).
@@ -41,10 +43,11 @@ ROOT = os.path.dirname(HERE)
 PY_NAME = "python-3.12.8-embed-amd64"
 MARK = "python-version.txt"
 # the packages (build_exe.sh and release.sh say the same): program name, file name, recomplauncher.json
+# and the repository its README and releases are on
 PACKAGES = {
-    "dmbmx": ("Dave Mirra Freestyle BMX", "DaveMirraFreestyleBMX", os.path.join(ROOT, "recomplauncher.json")),
-    "maxremix": ("Dave Mirra Maximum Remix", "DaveMirraMaximumRemix",
-                 os.path.join(ROOT, "products", "maxremix", "recomplauncher.json")),
+    "dmbmx": ("Dave Mirra Freestyle BMX", "DaveMirraFreestyleBMX", "recomplauncher.json", "ADHD-TISM/Dave-Mirra-Recomp"),
+    "maxremix": ("Dave Mirra Maximum Remix", "DaveMirraMaximumRemix", "products/maxremix/recomplauncher.json",
+                 "ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp"),
 }
 
 # Every file of python-3.12.8-embed-amd64.zip and its SHA-256 (the same table as WRC-Recomp's mkrelease.py): a folder or
@@ -88,23 +91,30 @@ PY_FILES = {
 }
 
 
-# Run by every Python in python/ at start (python312._pth's "import site"): with no script and no words at all, a
-# message, then the end; anything else (RecompLauncher's "-I {install}/dmlauncher.py ...", the code translator) goes on.
-SITECUSTOMIZE = """# Added by launcher/mkrelease.py. Started with nothing at all (a double click, or RecompLauncher's Play after its setup
-# was skipped), this Python says how to play instead of quietly ending.
+# Run by every Python in python/ at start (python312._pth's "import site"). Only the program named after the game, started
+# with nothing at all (a double click, or RecompLauncher's Play after its setup was skipped), shows a message and ends,
+# with 4: RecompLauncher's exit_codes says the game is not set up. Anything else goes on: RecompLauncher's
+# "-I {install}/dmlauncher.py ...", the code translator (python.exe), python.exe by hand. __PROG__ and __REPO__ are filled
+# in when packed.
+SITECUSTOMIZE = """# Added by launcher/mkrelease.py: the release's program started with nothing at all says how to play.
 import os
 import sys
-if sys.argv == [""]:
-    name = os.path.splitext(os.path.basename(sys.executable))[0]
+if (sys.argv == [""] and len(getattr(sys, "orig_argv", ())) == 1
+        and os.path.splitext(os.path.basename(sys.executable))[0].lower() == "__PROG__".lower()):
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, "Add %s in RecompLauncher (recomplauncher.com), pick your disc image there "
-                                         "and let it set the game up, then press Play. This program has no window of its "
-                                         "own." % name, name, 0x40)
+        ctypes.windll.user32.MessageBoxW(None, "Add __PROG__ in RecompLauncher (recomplauncher.com), pick your disc image "
+                                         "there and let it set the game up, then press Play. This program has no window "
+                                         "of its own. To play without RecompLauncher, see the README on "
+                                         "github.com/__REPO__.", "__PROG__", 0x40)
     except Exception:
         pass
-    os._exit(1)
+    os._exit(4)
 """
+
+
+def sitecustomize(prog, repo):
+    return SITECUSTOMIZE.replace("__PROG__", prog).replace("__REPO__", repo)
 
 
 def committed(rel):
@@ -115,9 +125,9 @@ def committed(rel):
         sys.exit("%s could not be read from git (%s): pack from a checkout" % (rel, e))
 
 
-def launcher_pins():
-    """PY_SHA256 from dmlauncher.py, read as text (importing it would read this package's product.txt)."""
-    text = open(os.path.join(HERE, "dmlauncher.py"), encoding="utf-8").read()
+def launcher_pins(read=committed):
+    """PY_SHA256 from the dmlauncher.py that ships, read as text (importing it would read this package's product.txt)."""
+    text = read("launcher/dmlauncher.py").decode("utf-8")
     sha = re.search(r'^PY_SHA256 = "([0-9a-f]{64})"', text, re.M).group(1)
     url = re.search(r'^PY_URL = "([^"]+)"', text, re.M).group(1)
     if not url.endswith("/%s.zip" % PY_NAME):
@@ -125,12 +135,12 @@ def launcher_pins():
     return sha
 
 
-def python_files(args, pinned=PY_FILES):
+def python_files(args, pinned=PY_FILES, read=committed):
     """{name: bytes} of the embeddable Python, every file checked against pinned."""
     if args[0] == "--python-zip":
         with open(args[1], "rb") as f:
             data = f.read()                   # hashed and unpacked from the same bytes
-        if hashlib.sha256(data).hexdigest() != launcher_pins():
+        if hashlib.sha256(data).hexdigest() != launcher_pins(read):
             sys.exit("%s is not the pinned %s (SHA-256 differs)" % (args[1], PY_NAME))
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             files = {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
@@ -167,23 +177,27 @@ def main(argv, pinned=PY_FILES, read=committed):
         sys.exit("unknown product %s (%s)" % (product, ", ".join(PACKAGES)))
     if not re.fullmatch(r"v[0-9][0-9A-Za-z.\-]*", tag) or not tag.isascii():
         sys.exit("the version must look like v1.2.3, not %s" % tag)
-    prog, file_stem, manifest = PACKAGES[product]
-    with open(manifest, encoding="utf-8") as f:
-        shipped = f.read()
-    m = json.loads(shipped)
+    prog, file_stem, manifest, repo = PACKAGES[product]
+    shipped = read(manifest)
+    try:
+        m = json.loads(shipped)
+    except ValueError as e:
+        sys.exit("%s is not JSON: %s" % (manifest, e))
     run = "python/%s.exe" % prog
     for step in ("start", "prepare"):
         if m[step]["program"][:1] != [run] or m[step]["args"][:2] != ["-I", "{install}/dmlauncher.py"]:
             sys.exit("%s: %s does not run %s -I {install}/dmlauncher.py" % (manifest, step, run))
-    files = python_files(argv[3:5], pinned)
+    files = python_files(argv[3:5], pinned, read)
     pth = files.get("python312._pth", b"")
     if b"\n#import site" not in pth.replace(b"\r\n", b"\n"):
         sys.exit("python312._pth has no '#import site' line to turn on")
     files["python312._pth"] = pth.replace(b"#import site", b"import site", 1)
-    files["sitecustomize.py"] = SITECUSTOMIZE.replace("\n", "\r\n").encode()
+    files["sitecustomize.py"] = sitecustomize(prog, repo).replace("\n", "\r\n").encode()
     lic = files["LICENSE.txt"].decode("utf-8", "replace").strip()
-    notices = ("This release contains the Windows embeddable Python %s (in python/), unchanged from python.org; "
-               "its pythonw.exe is named %s.exe.\r\n" % (PY_NAME.split("-")[1], prog)
+    notices = ("This release contains the Windows embeddable Python %s (in python/) from python.org, with these changes: "
+               "its pythonw.exe is named %s.exe; its python312._pth has \"import site\" turned on; and sitecustomize.py "
+               "(this project's, MIT licence) is added, which says how to play when the program is started with nothing "
+               "at all.\r\n" % (PY_NAME.split("-")[1], prog)
                + "\r\n" + "=" * 78 + "\r\nPython\r\n" + "=" * 78 + "\r\n\r\n"
                + lic.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n")
     os.makedirs(out, exist_ok=True)
@@ -197,7 +211,7 @@ def main(argv, pinned=PY_FILES, read=committed):
         z.writestr(top + "release_tag.txt", tag + "\n")
         z.writestr(top + "product.txt", product + "\n")
         z.writestr(top + "recomplauncher.json", shipped)
-        z.write(os.path.join(ROOT, "LICENSE"), top + "LICENSE.txt")
+        z.writestr(top + "LICENSE.txt", read("LICENSE"))
         z.writestr(top + "THIRD_PARTY_NOTICES.txt", notices)
     os.replace(zpath + ".tmp", zpath)
     print("packed %s (%d bytes)" % (zpath, os.path.getsize(zpath)))

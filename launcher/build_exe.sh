@@ -11,7 +11,7 @@
 # ("prepare") then installs exactly it, not the newest one.
 # PYI_SRC=<a PyInstaller source tree> builds with that PyInstaller and its bootloader, built from source by
 # launcher/build_bootloader.sh (fewer false alarms from virus scanners than the prebuilt one). Without it, the
-# installed PyInstaller is used, as before. Windows releases only; it replaces any PYTHONPATH.
+# installed PyInstaller is used, as before. Windows only (releases from v1.2.12 ship no PyInstaller program on Windows); it replaces any PYTHONPATH.
 set -e
 if [ -n "$PYI_SRC" ]; then
     SRC_DIR=$(CDPATH= cd -- "$PYI_SRC" 2>/dev/null && pwd) || { echo "no folder $PYI_SRC" >&2; exit 2; }
