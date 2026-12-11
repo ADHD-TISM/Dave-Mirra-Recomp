@@ -23,15 +23,19 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
 1. You need your own disc image of the USA release: Dave Mirra Freestyle BMX (SLUS-01026, the original release; the
    Greatest Hits release has not been tried) or Maximum Remix (SLUS-01347), as a .cue with its .bin tracks, or a .chd.
 2. In RecompLauncher: find the game, pick your disc image on its page, and press Play. The first time, it builds the
-   game from your disc (a few minutes; on Windows it downloads a C compiler, a small Python and SDL2 for gamepads, about 200 MB).
-3. Without RecompLauncher: download the launcher from the
-   [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases), start it and pick your disc image. The
-   first time, press Download on the Update tab, then Build; after that, Play. Since v1.2.10 the zip holds one folder,
-   `Dave Mirra Freestyle BMX`, with the launcher in it. Updating an install made from v1.2.9 or older by hand: delete
-   the old `_internal` folder and the old launcher program, unpack the new zip, then move the new folder's contents
-   into your old folder. Your `tools`, `project`, `work`, `game` (saves and settings), `launcher.json` and
-   `Dave Mirra BMX` folder stay. The Linux `.tar.xz` changed the same way: unpack the new one somewhere else, then move
-   the new folder's contents into your old folder, replacing the old program.
+   game from your disc (a few minutes; on Windows it downloads a C compiler and SDL2 for gamepads, about 200 MB). Do
+   not skip the setup: the Windows release has no program of its own to start without it.
+3. Without RecompLauncher on Windows: from v1.2.12 the Windows zip holds no program with a window, only the launcher
+   file and the official Python that RecompLauncher runs it with (signed by the Python Software Foundation, so virus
+   scanners do not flag it). Install Python 3 from [python.org](https://www.python.org/downloads/) (with Tk, as its
+   installer does by default), then run `dmlauncher.py` from the zip's folder (double-click it, or
+   `py dmlauncher.py`). Pick your disc image; the first time, press Download on the Update tab, then Build; after
+   that, Play. Releases up to v1.2.11 had a program, `Dave Mirra Freestyle BMX.exe`, that does the same.
+4. Without RecompLauncher on Linux: download the `.AppImage` or the `.tar.xz` from the
+   [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases) and start the program in it. Since v1.2.10
+   the `.tar.xz` holds one folder, `Dave Mirra Freestyle BMX`. Updating an install from v1.2.9 or older by hand: unpack
+   the new one somewhere else, then move the new folder's contents into your old folder, replacing the old program.
+   Your `tools`, `project`, `work`, `game` (saves and settings), `launcher.json` and `Dave Mirra BMX` folder stay.
 
 ## Games
 
@@ -247,7 +251,7 @@ folders next to the launcher, **Build** checks your disc image, translates the c
 `game/<id>/dmrecomp.exe` (steps that are up to date are skipped), **Play** shows what is ready and starts
 the game, and **Settings** edits `game/<id>/dmrecomp.ini`. The launcher makes a **Dave Mirra BMX** folder next to itself: put your .cue and .bin (or a .chd) there and they are found automatically. A .chd (made by MAME's chdman, version 5, with its usual LZMA, Deflate and FLAC compression) is written out once to a .bin and .cue in `work/chd/` (about 330 MB per game, the same bytes it was made from), because the game and the code translator read those; the launcher reads it with plain Python, so nothing else is needed. **Close the launcher when the game starts** is a checkbox on the Play tab. A **Dark mode** checkbox (it starts from your Windows setting) switches the window's colours. Updates never touch `game/`, so settings and
 saves are kept. `python launcher/dmlauncher.py status|download|update|build|play|update-launcher`
-does the same without a window. `sh launcher/build_exe.sh` (needs PyInstaller) packs it into
+does the same without a window (a Windows release has no Tk: it only runs these). `sh launcher/build_exe.sh` (needs PyInstaller) packs it into
 `launcher/dist/Dave Mirra Freestyle BMX.exe` with its `_internal` folder next to it (one-folder mode: virus scanners flag a
 one-file program that unpacks itself at every start more often), which needs no Python installed and holds no game code or
 art (its icon, `launcher/icon.ico`, is drawn by `tools/make_icon.py`), so it can be shared; keep the exe and `_internal`
@@ -275,14 +279,19 @@ on the Maximum Remix repository; RecompLauncher reads `recomplauncher.json` from
 `products/maxremix/README.md` as its README and a copy of this repository's `LICENSE`.
 `sh launcher/release.sh <version>` packs `recomplauncher.json` next to the launcher, in one folder named after the
 program (`Dave Mirra Freestyle BMX`, or `Dave Mirra Maximum Remix`), so the two games unpacked by hand never share a
-folder; RecompLauncher unwraps that folder. On Windows it packs `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`,
-on Linux into `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `APPIMAGE_RUNTIME=<the AppImage type 2
+folder; RecompLauncher unwraps that folder. On Windows it packs `DaveMirraFreestyleBMX-<version>-Windows-x64.zip`
+with `launcher/mkrelease.py` and no program of ours (from v1.2.12; the PyInstaller program before drew 1 to 3 generic
+virus-scanner flags): the official Windows embeddable Python 3.12.8, its `pythonw.exe` named after the game
+(RecompLauncher will not start a game whose program name is already running), `dmlauncher.py`, `release_tag.txt` and
+`product.txt`. Give `PY_EMBED_ZIP=<python.org's python-3.12.8-embed-amd64.zip>`: its SHA-256 and every file in it
+are checked. `recomplauncher.json` starts `python/<program>.exe -I {install}/dmlauncher.py ...`; the same file
+starts the Linux program, which leaves those first two words out. On Linux it packs `DaveMirraFreestyleBMX-<version>-Linux-x86_64.tar.xz` and, given `APPIMAGE_RUNTIME=<the AppImage type 2
 runtime>`, an AppImage of the same files (build it on Ubuntu 22.04 or another system with glibc 2.35 or older, so it runs
 on newer ones; the packaged Linux launcher runs the code translator with the system's `python3`, and an AppImage started
 by itself keeps its folders next to the AppImage file).
 The player picks their disc image there; its setup step runs
-`"Dave Mirra Freestyle BMX.exe" prepare --dmbmx=<.cue> --accept-downloads` (Maximum Remix: `"Dave Mirra Maximum
-Remix.exe" prepare --maxremix=<.cue> ...`), which downloads the
+`"python/Dave Mirra Freestyle BMX.exe" -I {install}/dmlauncher.py prepare --dmbmx=<.cue> --accept-downloads` (Maximum
+Remix: `... prepare --maxremix=<.cue> ...`), which downloads the
 compiler and the project only with `--accept-downloads` (a tick on the setup screen), builds the game without a
 window and prints `progress <0 to 1> <text>` lines. It checks each disc image first: one that is missing, unreadable,
 or another game's prints `wrong-input <input id> <reason>` and exits with 2 before anything is downloaded (a damaged

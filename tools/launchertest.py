@@ -26,6 +26,7 @@ json.dump({"game": "dmbmx"}, open(os.path.join(T, "launcher.json"), "w"))
 
 spec = importlib.util.spec_from_file_location("dml", SRC); dml = importlib.util.module_from_spec(spec); spec.loader.exec_module(dml)
 res = []
+RUNS = ["-I", "{install}/dmlauncher.py"]   # what recomplauncher.json gives first: the Windows release's Python runs this file
 
 def ini(g="dmbmx"):
     return open(os.path.join(T, "game", g, "dmrecomp.ini")).read()
@@ -985,9 +986,9 @@ def products():
         m = json.load(open(path, encoding="utf-8"))
         ins = [i["id"] for i in m["inputs"]]
         ok = (m["repo"] == repo and "games" not in m and ins == [inp] and dml.PREPARE_INPUTS[gid] == inp
-              and m["start"]["program"] == [prog + ".exe", prog] and m["prepare"]["program"] == [prog + ".exe", prog]
-              and m["prepare"]["args"] == ["prepare", "--%s={input:%s}" % (gid, ins[0])]
-              and m["start"]["args"] == ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
+              and m["start"]["program"] == ["python/%s.exe" % prog, prog] and m["prepare"]["program"] == ["python/%s.exe" % prog, prog]
+              and m["prepare"]["args"] == RUNS + ["prepare", "--%s={input:%s}" % (gid, ins[0])]
+              and m["start"]["args"] == RUNS + ["run", "--game", gid, "--disc", "{input:%s}" % ins[0], "--data", "{data}"]
               and m["prepare"]["done"] == ["{install}/game/%s/%s" % (gid, dml.PREPARED)]
               and all(s.startswith("{data}/%s/" % gid) for s in m["saves"]))
         check("recomplauncher.json for %s: one game, its own repo, program, setup and saves" % gid, ok, path)
@@ -995,6 +996,96 @@ def products():
     b = json.load(open(os.path.join(here, "..", "products", "maxremix", "recomplauncher.json"), encoding="utf-8"))
     same = [k for k in ("settings", "folders", "actions", "exit_codes", "looks", "system") if a.get(k) != b.get(k)]
     check("the two recomplauncher.json files have the same settings and the rest", not same, repr(same))
+
+def release_runner():
+    """The Windows release runs this file with its own Python (launcher/mkrelease.py): the zip it packs, the files it
+    reads beside this file, the Linux program that gets the same first words, Close Game, and what it refuses."""
+    import inspect, hashlib, subprocess, zipfile
+    here = os.path.dirname(os.path.abspath(SRC))
+    # the Linux program gets "-I {install}/dmlauncher.py" too and leaves it out
+    seen, real_cli = [], dml.cli
+    dml.cli = lambda argv: seen.append(list(argv)) or 0
+    try:
+        dml.main(["-I", "C:/games/Dave Mirra Freestyle BMX/dmlauncher.py", "status"])
+        dml.main(["status", "-I"])
+    finally:
+        dml.cli = real_cli
+    check("the first words for the release's Python are left out; others are kept", seen == [["status"], ["status", "-I"]], repr(seen))
+    # beside this file: release_tag.txt and product.txt make it a release, of that package, that never updates itself
+    rel = os.path.join(T, "relrun"); os.makedirs(rel, exist_ok=True)
+    shutil.copy(SRC, os.path.join(rel, "dmlauncher.py"))
+    open(os.path.join(rel, "release_tag.txt"), "w").write("v9.9.9\n")
+    open(os.path.join(rel, "product.txt"), "w").write("maxremix\n")
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import dmlauncher as d; print(d.RUNNER, d.release_tag(), d.PRODUCT)\n"
+            "try:\n d.update_launcher(d.Paths(sys.argv[1]), None, print)\nexcept d.Fail as e:\n print('refused', e)")
+    r = subprocess.run([sys.executable, "-I", "-c", code, rel], capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    check("a release beside its files: %s, its version and package" % ("the runner" if dml.WINDOWS else "not a Windows runner"),
+          lines[:1] == ["%s v9.9.9 maxremix" % dml.WINDOWS], repr(r.stdout + r.stderr))
+    check("a release never replaces its own launcher file", len(lines) > 1 and lines[1].startswith("refused") and "came with a release" in lines[1]
+          and "Dave-Mirra-Maximum-Remix-Recomp" in lines[1], repr(lines))
+    check("from source (no release_tag.txt beside it): not a release", not dml.RUNNER and dml.release_tag() is None)
+    # the code translator runs with python.exe beside the renamed pythonw.exe
+    py = os.path.join(T, "pyrun"); os.makedirs(py, exist_ok=True)
+    for n in ("Dave Mirra Freestyle BMX.exe", "python.exe"):
+        open(os.path.join(py, n), "wb").close()
+    old = (sys.executable, dml.FROZEN)
+    try:
+        sys.executable, dml.FROZEN = os.path.join(py, "Dave Mirra Freestyle BMX.exe"), False
+        want = os.path.join(py, "python.exe") if dml.WINDOWS else sys.executable
+        check("the code translator runs with the release's python.exe", dml.Paths(T).tool_python == want, dml.Paths(T).tool_python)
+    finally:
+        sys.executable, dml.FROZEN = old
+    # Close Game: the runner, like a one-folder program, is what RecompLauncher ends
+    src = inspect.getsource(dml.play)
+    check("Close Game: the runner is watched or tied like a one-folder program", src.count("(ONE_FOLDER or RUNNER)") == 3)
+    # the zip, from a made-up Python folder checked like the real one
+    spec2 = importlib.util.spec_from_file_location("mkrelease", os.path.join(here, "mkrelease.py"))
+    mk = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(mk)
+    check("the real pin covers HTTPS and the windowless Python", len(mk.PY_FILES) == 35 and all(n in mk.PY_FILES for n in (
+        "_ssl.pyd", "libssl-3.dll", "_socket.pyd", "pythonw.exe", "python.exe", "python312._pth", "python312.zip", "_lzma.pyd", "_ctypes.pyd")))
+    check("the pin is the launcher's", mk.launcher_pins() == dml.PY_SHA256 and dml.PY_URL.endswith(mk.PY_NAME + ".zip"))
+    pyd = os.path.join(T, "pyembed"); os.makedirs(pyd, exist_ok=True)
+    fake = {}
+    for n in ("python.exe", "pythonw.exe", "python312.dll", "python312._pth", "_ssl.pyd", "LICENSE.txt"):
+        open(os.path.join(pyd, n), "wb").write(n.encode())
+        fake[n] = hashlib.sha256(n.encode()).hexdigest()
+    open(os.path.join(pyd, mk.MARK), "w").write(mk.PY_NAME + "\n")
+    out = os.path.join(T, "relzip")
+    for pid, prog in (("dmbmx", "Dave Mirra Freestyle BMX"), ("maxremix", "Dave Mirra Maximum Remix")):
+        mk.main([pid, "v9.9.9", out, "--python-dir", pyd], pinned=fake)
+        stem = {"dmbmx": "DaveMirraFreestyleBMX", "maxremix": "DaveMirraMaximumRemix"}[pid]
+        with zipfile.ZipFile(os.path.join(out, "%s-v9.9.9-Windows-x64.zip" % stem)) as z:
+            names = set(z.namelist())
+            top = prog + "/"
+            want = {top + n for n in ("python/%s.exe" % prog, "python/python.exe", "dmlauncher.py", "icon.ico", "release_tag.txt",
+                                      "product.txt", "recomplauncher.json", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt")}
+            ok = (want <= names and top + "python/pythonw.exe" not in names and z.read(top + "python/%s.exe" % prog) == b"pythonw.exe"
+                  and z.read(top + "release_tag.txt") == b"v9.9.9\n" and z.read(top + "product.txt") == (pid + "\n").encode()
+                  and json.loads(z.read(top + "recomplauncher.json"))["start"]["program"][0] == "python/%s.exe" % prog
+                  and z.read(top + "dmlauncher.py") == open(SRC, "rb").read()
+                  and not any(n.endswith(".exe") and "/python/" not in n for n in names) and all(n.startswith(top) for n in names))
+        check("release zip for %s: one folder, the runner under the game's name, the launcher, its version and package" % pid, ok, repr(sorted(names)))
+    def refused(how):
+        try:
+            mk.main(["dmbmx", "v9.9.9", out, "--python-dir", pyd], pinned=fake)
+        except SystemExit:
+            return True
+        return False
+    os.remove(os.path.join(pyd, "_ssl.pyd"))
+    check("a Python folder missing a pinned file is refused", refused("missing"))
+    open(os.path.join(pyd, "_ssl.pyd"), "wb").write(b"changed")
+    check("a Python folder with a changed file is refused", refused("changed"))
+    open(os.path.join(pyd, "_ssl.pyd"), "wb").write(b"_ssl.pyd")
+    os.remove(os.path.join(pyd, mk.MARK))
+    check("an unmarked Python folder is refused", refused("unmarked"))
+    for bad in ("v1.2.3x!", "v\u0661.2.3", "1.2.3"):
+        try:
+            mk.main(["dmbmx", bad, out, "--python-dir", pyd], pinned=fake)
+            check("version %r is refused" % bad, False)
+        except SystemExit:
+            check("version %r is refused" % bad, True)
+
 
 def setup_step():
     """RecompLauncher's setup step: a wrong image is a "wrong-input <id>" line (before any download), and the prepared
@@ -1170,6 +1261,7 @@ one_folder()
 watch_or_job()
 sdl_and_settings()
 products()
+release_runner()
 setup_step()
 print("%d of %d checks passed" % (sum(res), len(res)))
 sys.exit(0 if all(res) else 1)

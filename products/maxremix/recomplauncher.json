@@ -15,12 +15,12 @@
   ],
   "saves": ["{data}/maxremix/memcard*.mcd", "{data}/maxremix/dmrecomp.ini"],
   "start": {
-    "program": ["Dave Mirra Maximum Remix.exe", "Dave Mirra Maximum Remix"],
-    "args": ["run", "--game", "maxremix", "--disc", "{input:game}", "--data", "{data}"]
+    "program": ["python/Dave Mirra Maximum Remix.exe", "Dave Mirra Maximum Remix"],
+    "args": ["-I", "{install}/dmlauncher.py", "run", "--game", "maxremix", "--disc", "{input:game}", "--data", "{data}"]
   },
   "prepare": {
-    "program": ["Dave Mirra Maximum Remix.exe", "Dave Mirra Maximum Remix"],
-    "args": ["prepare", "--maxremix={input:game}"],
+    "program": ["python/Dave Mirra Maximum Remix.exe", "Dave Mirra Maximum Remix"],
+    "args": ["-I", "{install}/dmlauncher.py", "prepare", "--maxremix={input:game}"],
     "label": "Translating the game's code from your disc and building it",
     "done": ["{install}/game/maxremix/prepared"],
     "options": [

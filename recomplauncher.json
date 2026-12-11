@@ -15,12 +15,12 @@
   ],
   "saves": ["{data}/dmbmx/memcard*.mcd", "{data}/dmbmx/dmrecomp.ini"],
   "start": {
-    "program": ["Dave Mirra Freestyle BMX.exe", "Dave Mirra Freestyle BMX"],
-    "args": ["run", "--game", "dmbmx", "--disc", "{input:bmx}", "--data", "{data}"]
+    "program": ["python/Dave Mirra Freestyle BMX.exe", "Dave Mirra Freestyle BMX"],
+    "args": ["-I", "{install}/dmlauncher.py", "run", "--game", "dmbmx", "--disc", "{input:bmx}", "--data", "{data}"]
   },
   "prepare": {
-    "program": ["Dave Mirra Freestyle BMX.exe", "Dave Mirra Freestyle BMX"],
-    "args": ["prepare", "--dmbmx={input:bmx}"],
+    "program": ["python/Dave Mirra Freestyle BMX.exe", "Dave Mirra Freestyle BMX"],
+    "args": ["-I", "{install}/dmlauncher.py", "prepare", "--dmbmx={input:bmx}"],
     "label": "Translating the game's code from your disc and building it",
     "done": ["{install}/game/dmbmx/prepared"],
     "options": [

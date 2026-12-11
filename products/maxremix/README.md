@@ -14,12 +14,11 @@ Freestyle BMX.
 
 - **With RecompLauncher:** add Dave Mirra Freestyle BMX: Maximum Remix, pick your disc image (the `.cue` with its `.bin`
   tracks, or a `.chd`), and let its setup step download the build tools and build the game.
-- **By hand on Windows:** download `DaveMirraMaximumRemix-<version>-Windows-x64.zip` from [Releases](../../releases)
-  and unpack it: it holds one folder, `Dave Mirra Maximum Remix`. Run `Dave Mirra Maximum Remix.exe` in it, and keep
-  the exe and its `_internal` folder together. (Up to v1.2.9 the zip had no folder of its own. Updating such an
-  install by hand: delete the old `_internal` folder and the old launcher program, then move the new folder's
-  contents into your old folder. Your `tools`, `project`, `work`, `game` (saves and settings), `launcher.json` and
-  `Dave Mirra BMX` folder stay.)
+- **By hand on Windows:** from v1.2.12 the zip holds no program with a window, only the launcher file and the
+  official Python that RecompLauncher runs it with (signed by the Python Software Foundation, so virus scanners do not
+  flag it). Install Python 3 from [python.org](https://www.python.org/downloads/), unpack the zip (one folder,
+  `Dave Mirra Maximum Remix`) and run `dmlauncher.py` in it. Releases up to v1.2.11 had a program,
+  `Dave Mirra Maximum Remix.exe`, that does the same.
 - **By hand on Linux:** put the `.AppImage` in a folder of its own and run it (it keeps its files next to itself), or
   unpack the `.tar.xz` (it holds the folder `Dave Mirra Maximum Remix`) and run `Dave Mirra Maximum Remix` there.
   Updating a `.tar.xz` install from v1.2.9 or older: unpack the new one somewhere else, then move the new folder's

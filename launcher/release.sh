@@ -4,15 +4,17 @@
 # DaveMirraFreestyleBMX and "Dave Mirra Freestyle BMX" (this repo's releases), or with PRODUCT=maxremix
 # DaveMirraMaximumRemix and "Dave Mirra Maximum Remix" (released on ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp, with
 # products/maxremix/recomplauncher.json).
-#   Windows: <File>-<version>-Windows-x64.zip: one folder "<Program>" with "<Program>.exe", its _internal folder
-#            (the launcher needs both: there is no exe on its own any more) and recomplauncher.json
+#   Windows: <File>-<version>-Windows-x64.zip: one folder "<Program>" with the official embeddable Python (signed;
+#            its pythonw.exe named "<Program>.exe"), dmlauncher.py and recomplauncher.json (launcher/mkrelease.py):
+#            no program of ours, which virus scanners flagged. Give PY_EMBED_ZIP=<python.org's
+#            python-3.12.8-embed-amd64.zip>; every file in it is checked.
 #   Linux:   <File>-<version>-Linux-x86_64.tar.xz (one folder "<Program>" with the program and recomplauncher.json),
 #            and with APPIMAGE_RUNTIME=<the AppImage type 2 runtime
 #            (github.com/AppImage/type2-runtime)> also <File>-<version>-Linux-x86_64.AppImage of the same
 #            files (needs mksquashfs). Build it on an old system (Ubuntu 22.04: glibc 2.35) so it runs on newer ones too.
 # usage: [PRODUCT=maxremix] sh launcher/release.sh v1.2.3 [out folder]
 #        (out folder: launcher/dist, or launcher/dist-maxremix; a relative one is taken from here). One at a time.
-# Needs what build_exe.sh needs.
+# Linux needs what build_exe.sh needs.
 set -e
 V=${1:?usage: sh launcher/release.sh <version, like v1.2.3> [out folder]}
 case "$V" in   # exactly the form the packed launcher takes (release_tag in dmlauncher.py: v, a digit, then 0-9 A-Z a-z . -)
@@ -32,6 +34,13 @@ SUFFIX=; [ "${PRODUCT:-dmbmx}" = dmbmx ] || SUFFIX=-$PRODUCT
 OUT=${2:-$HERE/dist$SUFFIX}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
+case "$(uname -s)" in
+    Linux*) ;;
+    *)  w() { cygpath -w "$1" 2>/dev/null || echo "$1"; }   # Windows paths for Windows' Python
+        [ -n "$PY_EMBED_ZIP" ] || { echo "set PY_EMBED_ZIP to python.org's python-3.12.8-embed-amd64.zip (the Python the zip ships)" >&2; exit 2; }
+        ${PYTHON:-python} -I "$(w "$HERE/mkrelease.py")" "${PRODUCT:-dmbmx}" "$V" "$(w "$OUT")" --python-zip "$(w "$PY_EMBED_ZIP")"
+        exit 0 ;;
+esac
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"   # the launcher's setup step then installs exactly this project version
 pack() {   # pack <archive> <files or folders...>: each at the top of a .zip (a folder with all in it) or .tar.xz
     ${PYTHON:-python} -c '

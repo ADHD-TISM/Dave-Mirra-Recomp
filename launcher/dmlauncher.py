@@ -49,7 +49,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/Dave-Mirra-Recomp"   # the project's source and its version tags, for every package of the launcher
-LAUNCHER_VERSION = "18"
+LAUNCHER_VERSION = "19"
 # The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
 # the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
 # product.txt); run from source, or packed without one, it is the first: Freestyle BMX, offering both games as before.
@@ -62,11 +62,17 @@ PRODUCTS = {
 PROGRAM_NAMES = {"dmbmx": "Dave Mirra Freestyle BMX", "maxremix": "Dave Mirra Maximum Remix"}   # build_exe.sh's PROG
 
 
+def packed_dir():
+    """Where a release keeps the files packed with the launcher (product.txt, release_tag.txt): PyInstaller's folder, or
+    beside this file in a Windows release that runs it with its own Python (launcher/mkrelease.py)."""
+    return getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+
+
 def packed_product():
     """The package this launcher was packed as (product.txt beside the packed files), or "dmbmx". A program still named
     as the other package's (one zip unpacked over the other: they share _internal) is that package."""
     try:
-        with open(os.path.join(getattr(sys, "_MEIPASS"), "product.txt"), encoding="ascii") as f:
+        with open(os.path.join(packed_dir(), "product.txt"), encoding="ascii") as f:
             pid = f.read().strip()
     except (OSError, TypeError, ValueError, AttributeError):
         return "dmbmx"
@@ -136,6 +142,16 @@ def _one_folder():
 
 
 ONE_FOLDER = _one_folder()
+
+
+def _release_runner():
+    """True for a Windows release that runs this file with its own Python (the signed embeddable Python, its
+    pythonw.exe named after the game: launcher/mkrelease.py), which has release_tag.txt beside this file. Like a
+    one-folder program, it is the very process RecompLauncher starts and its Close Game ends."""
+    return WINDOWS and not FROZEN and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_tag.txt"))
+
+
+RUNNER = _release_runner()
 RUN_LOG, RUN_LOG_BEFORE = "last-run.log", "previous-run.log"   # in the game folder: see play
 RUN_NOT_STARTED = 4   # "run" exits with this when it could not start the game (recomplauncher.json exit_codes)
 NO_WINDOW = 0x08000000 if WINDOWS else 0
@@ -263,7 +279,12 @@ class Paths:
         """The Python the code translator runs with: this one; when packaged, the downloaded one on Windows and the
         system's python3 elsewhere (Linux desktops and the Steam Deck have one)."""
         if not FROZEN:
-            return sys.executable
+            exe = sys.executable
+            if WINDOWS and os.path.basename(exe).lower() != "python.exe":   # pythonw.exe, renamed in a release
+                con = os.path.join(os.path.dirname(exe), "python.exe")
+                if os.path.isfile(con):
+                    return con
+            return exe
         if WINDOWS:
             return os.path.join(self.pydir, "python.exe")
         return shutil.which("python3") or "python3"
@@ -771,9 +792,8 @@ def fetch_project_zip(P, tag, log):
 
 def release_tag():
     """The project version a packaged launcher was released with (launcher/release.sh puts it in), or None."""
-    base = getattr(sys, "_MEIPASS", None)
     try:
-        with open(os.path.join(base, "release_tag.txt"), encoding="ascii") as f:
+        with open(os.path.join(packed_dir(), "release_tag.txt"), encoding="ascii") as f:
             tag = f.read().strip()
         return tag if re.fullmatch(r"v[0-9][0-9A-Za-z.\-]*", tag) else None
     except (OSError, TypeError, ValueError):
@@ -805,6 +825,9 @@ def update_launcher(P, C, log):
     """Replace this file with the launcher from the project's newest version."""
     if FROZEN:
         raise Fail("This is the packaged launcher: download the new launcher from https://github.com/%s/releases" % RELEASES_REPO)
+    if release_tag():    # a release's own copy: RecompLauncher (or a new release zip) brings the next one with its Python
+        raise Fail("This launcher came with a release: RecompLauncher updates it, or download the new one from "
+                   "https://github.com/%s/releases" % RELEASES_REPO)
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.exists(os.path.join(here, "..", ".git")):
         raise Fail("this launcher is inside a git checkout; update it with git pull instead")
@@ -2046,7 +2069,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     # this process ends (plat_win32.c plat_watch_program). An older game is put in a job below instead.
     # build_watch holds the build_key of the build that watches: a rebuild by an older launcher (which keeps the key
     # but not its meaning) changes build_key, so that game gets the job again
-    if wait and ONE_FOLDER and WINDOWS and C.get("build_watch") is True:
+    if wait and (ONE_FOLDER or RUNNER) and WINDOWS and C.get("build_watch") is True:
         # v1.2.7's launcher stored True: still right when the game was built from the source there now, which watches
         # (build_key is the hash of that source); then it is stored the new way, so this is done once
         try:
@@ -2055,7 +2078,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
                 C.set("build_watch", bk if _source_watches(P, strict=True) else None)
         except (OSError, Fail):   # not read this time: the flag stays, and the next Play tries again
             pass
-    watched = wait and ONE_FOLDER and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
+    watched = wait and (ONE_FOLDER or RUNNER) and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
     # never pass on a DMRECOMP_WATCH_PID this launcher was itself given: the game would watch a stranger
     env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
     if watched:
@@ -2087,7 +2110,7 @@ def play(P, C, disc_path, log, extra=(), wait=False):
     # A one-folder launcher is the very process RecompLauncher's Close Game ends. A game that cannot watch it goes in a
     # job that Windows closes, ending the game, when this process ends. Not a watched game: the job would end it before
     # it can close itself. Made first, right after the start, before anything that can take time or fail.
-    tie = WINDOWS and ONE_FOLDER and not watched
+    tie = WINDOWS and (ONE_FOLDER or RUNNER) and not watched
     job = end_with_us(proc) if tie else None
     try:
         code = _publish_and_wait(P, proc, log, started, tie, job, ident)
@@ -2760,6 +2783,16 @@ def gui(root_dir, pinned=False, notice=None):
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
     except ImportError:    # some Linux systems package Tk apart from Python
+        if WINDOWS and RUNNER:   # a release's own Python has no Tk: say so on screen, where a double click can see it
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None, "Add %s in RecompLauncher (recomplauncher.com), pick your disc image "
+                                                 "there and press Play.\n\nThis program has no window of its own. To build "
+                                                 "and play without RecompLauncher, see the README on github.com/%s."
+                                                 % (APP_NAME, RELEASES_REPO), APP_NAME, 0x40)
+            except (OSError, AttributeError):
+                pass
+            return 1
         print("The launcher window needs Tkinter, which this Python does not have.\n"
               "  Debian/Ubuntu: sudo apt install python3-tk     Fedora: sudo dnf install python3-tkinter     Arch: sudo pacman -S tk\n"
               "Or use it without a window:  python3 dmlauncher.py [--disc <image.cue>] status | download | build | play")
@@ -3456,6 +3489,11 @@ def attach_std_streams():
     it a pipe or a file for them (RecompLauncher reads the setup step's progress lines that way), write there;
     otherwise, as when it is started by a double click, what it prints goes nowhere."""
     if sys.stdout is not None:
+        # run by a Python (a release's own: pythonw.exe into a pipe) whose streams are in Windows' code page, where a
+        # path with other letters raises an error. RecompLauncher reads UTF-8.
+        for st in (sys.stdout, sys.stderr):
+            if hasattr(st, "reconfigure"):
+                st.reconfigure(encoding="utf-8", errors="replace")
         return
     streams = []
     if WINDOWS:
@@ -3474,12 +3512,16 @@ def attach_std_streams():
             streams = []
     out = streams[0] if streams else None
     err = streams[1] if len(streams) > 1 else None
-    sink = None if (out and err) else open(os.devnull, "w")
+    sink = None if (out and err) else open(os.devnull, "w", encoding="utf-8", errors="replace")
     sys.stdout = out or err or sink
     sys.stderr = err or out or sink
 
 
 def main(argv):
+    # recomplauncher.json starts the Windows release's Python with "-I {install}/dmlauncher.py" first; the same file
+    # starts the packaged Linux program, which gets those two words too and leaves them out here
+    if argv[:1] == ["-I"] and len(argv) > 1 and os.path.basename(argv[1]).lower() == "dmlauncher.py":
+        argv = argv[2:]
     cmds = {"status", "games", "download", "update", "build", "play", "run", "prepare", "shortcut", "update-launcher",
             "-h", "--help", "help"}
     if any(a in cmds for a in argv):
