@@ -29,8 +29,9 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
    first time, press Download on the Update tab, then Build; after that, Play. Since v1.2.10 the zip holds one folder,
    `Dave Mirra Freestyle BMX`, with the launcher in it. Updating an install made from v1.2.9 or older by hand: delete
    the old `_internal` folder and the old launcher program, unpack the new zip, then move the new folder's contents
-   into your old folder. It keeps your `tools`, `project`, `work`, `game` (your saves and settings), `launcher.json`
-   and `Dave Mirra BMX` folder.
+   into your old folder. Your `tools`, `project`, `work`, `game` (saves and settings), `launcher.json` and
+   `Dave Mirra BMX` folder stay. The Linux `.tar.xz` changed the same way: unpack the new one somewhere else, then move
+   the new folder's contents into your old folder, replacing the old program.
 
 ## Games
 

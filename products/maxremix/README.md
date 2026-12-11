@@ -18,10 +18,12 @@ Freestyle BMX.
   and unpack it: it holds one folder, `Dave Mirra Maximum Remix`. Run `Dave Mirra Maximum Remix.exe` in it, and keep
   the exe and its `_internal` folder together. (Up to v1.2.9 the zip had no folder of its own. Updating such an
   install by hand: delete the old `_internal` folder and the old launcher program, then move the new folder's
-  contents into your old folder. It keeps your `tools`, `project`, `work`, `game` (your saves and settings),
-  `launcher.json` and `Dave Mirra BMX` folder.)
+  contents into your old folder. Your `tools`, `project`, `work`, `game` (saves and settings), `launcher.json` and
+  `Dave Mirra BMX` folder stay.)
 - **By hand on Linux:** put the `.AppImage` in a folder of its own and run it (it keeps its files next to itself), or
   unpack the `.tar.xz` (it holds the folder `Dave Mirra Maximum Remix`) and run `Dave Mirra Maximum Remix` there.
+  Updating a `.tar.xz` install from v1.2.9 or older: unpack the new one somewhere else, then move the new folder's
+  contents into your old folder, replacing the old program.
 
 The launcher downloads the build tools and the project's source into its own folder, builds the game from your disc
 and starts it.
