@@ -3,9 +3,11 @@
 
     <File>-<tag>-Windows-x64.zip, one folder "<Program>" with:
       python/                 the official Windows embeddable Python (signed by the Python Software Foundation),
-                              unchanged, except that pythonw.exe is named "<Program>.exe": RecompLauncher's Play refuses
-                              to start a game whose program name is already running, and pythonw.exe is common. Python
-                              finds its library through python312._pth, named after its DLL.
+                              unchanged, except that pythonw.exe is named "<Program>.exe" (RecompLauncher's Play refuses
+                              to start a game whose program name is already running, and pythonw.exe is common), and
+                              that python312._pth (named after its DLL; Python reads no file named after the program)
+                              turns "import site" on, for sitecustomize.py: started with nothing at all (a double
+                              click, or Play with RecompLauncher's setup skipped), the program says how to play
       dmlauncher.py           the launcher, started by python/<Program>.exe (no console window)
       icon.ico                its icon
       release_tag.txt         the project version the setup step installs
@@ -18,6 +20,8 @@ No program of ours is in it: the PyInstaller program it replaces drew generic vi
 packages stay PyInstaller programs (build_exe.sh); recomplauncher.json starts both ("-I {install}/dmlauncher.py"
 first, which the Linux program leaves out).
 
+dmlauncher.py and icon.ico are taken as committed (git show HEAD:...), so an edit not committed never ships.
+
 usage: python -I launcher/mkrelease.py <product> <tag> <out folder> (--python-zip ZIP | --python-dir DIR)
   --python-zip: the embeddable zip from python.org; its SHA-256 must be the one dmlauncher.py pins (PY_SHA256).
   --python-dir: that zip unpacked, with a file python-version.txt in it naming python-3.12.8-embed-amd64.
@@ -28,6 +32,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import zipfile
 
@@ -83,6 +88,33 @@ PY_FILES = {
 }
 
 
+# Run by every Python in python/ at start (python312._pth's "import site"): with no script and no words at all, a
+# message, then the end; anything else (RecompLauncher's "-I {install}/dmlauncher.py ...", the code translator) goes on.
+SITECUSTOMIZE = """# Added by launcher/mkrelease.py. Started with nothing at all (a double click, or RecompLauncher's Play after its setup
+# was skipped), this Python says how to play instead of quietly ending.
+import os
+import sys
+if sys.argv == [""]:
+    name = os.path.splitext(os.path.basename(sys.executable))[0]
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, "Add %s in RecompLauncher (recomplauncher.com), pick your disc image there "
+                                         "and let it set the game up, then press Play. This program has no window of its "
+                                         "own." % name, name, 0x40)
+    except Exception:
+        pass
+    os._exit(1)
+"""
+
+
+def committed(rel):
+    """A file of this repository as committed at HEAD."""
+    try:
+        return subprocess.run(["git", "-C", ROOT, "show", "HEAD:" + rel], check=True, capture_output=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit("%s could not be read from git (%s): pack from a checkout" % (rel, e))
+
+
 def launcher_pins():
     """PY_SHA256 from dmlauncher.py, read as text (importing it would read this package's product.txt)."""
     text = open(os.path.join(HERE, "dmlauncher.py"), encoding="utf-8").read()
@@ -127,7 +159,7 @@ def python_files(args, pinned=PY_FILES):
     return files
 
 
-def main(argv, pinned=PY_FILES):
+def main(argv, pinned=PY_FILES, read=committed):
     if len(argv) < 5:
         sys.exit(__doc__)
     product, tag, out = argv[0], argv[1], argv[2]
@@ -144,6 +176,11 @@ def main(argv, pinned=PY_FILES):
         if m[step]["program"][:1] != [run] or m[step]["args"][:2] != ["-I", "{install}/dmlauncher.py"]:
             sys.exit("%s: %s does not run %s -I {install}/dmlauncher.py" % (manifest, step, run))
     files = python_files(argv[3:5], pinned)
+    pth = files.get("python312._pth", b"")
+    if b"\n#import site" not in pth.replace(b"\r\n", b"\n"):
+        sys.exit("python312._pth has no '#import site' line to turn on")
+    files["python312._pth"] = pth.replace(b"#import site", b"import site", 1)
+    files["sitecustomize.py"] = SITECUSTOMIZE.replace("\n", "\r\n").encode()
     lic = files["LICENSE.txt"].decode("utf-8", "replace").strip()
     notices = ("This release contains the Windows embeddable Python %s (in python/), unchanged from python.org; "
                "its pythonw.exe is named %s.exe.\r\n" % (PY_NAME.split("-")[1], prog)
@@ -155,8 +192,8 @@ def main(argv, pinned=PY_FILES):
     with zipfile.ZipFile(zpath + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
         for n in sorted(files):
             z.writestr(top + "python/" + (prog + ".exe" if n == "pythonw.exe" else n), files[n])
-        z.write(os.path.join(HERE, "dmlauncher.py"), top + "dmlauncher.py")
-        z.write(os.path.join(HERE, "icon.ico"), top + "icon.ico")
+        z.writestr(top + "dmlauncher.py", read("launcher/dmlauncher.py"))
+        z.writestr(top + "icon.ico", read("launcher/icon.ico"))
         z.writestr(top + "release_tag.txt", tag + "\n")
         z.writestr(top + "product.txt", product + "\n")
         z.writestr(top + "recomplauncher.json", shipped)

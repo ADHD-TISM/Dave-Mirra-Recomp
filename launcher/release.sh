@@ -100,8 +100,5 @@ case "$(uname -s)" in
             rm -rf "$(dirname "$A")"
             echo "packed $IMG"
         fi ;;
-    *)
-        [ -n "$(find "$OUT/_internal" -type f 2>/dev/null | head -n 1)" ] || { echo "$OUT/_internal is missing or has no files" >&2; exit 2; }
-        cp -Rp "$OUT/$NAME.exe" "$OUT/_internal" "$JSON" "$F/"
-        pack "$OUT/$FILE-$V-Windows-x64.zip" "$F" ;;
+    *)  echo "Windows releases are packed above (mkrelease.py)" >&2; exit 2 ;;
 esac

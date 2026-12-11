@@ -26,11 +26,14 @@ Released under the MIT license (see `LICENSE`), except `third_party/rl_achieveme
    game from your disc (a few minutes; on Windows it downloads a C compiler and SDL2 for gamepads, about 200 MB). Do
    not skip the setup: the Windows release has no program of its own to start without it.
 3. Without RecompLauncher on Windows: from v1.2.12 the Windows zip holds no program with a window, only the launcher
-   file and the official Python that RecompLauncher runs it with (signed by the Python Software Foundation, so virus
-   scanners do not flag it). Install Python 3 from [python.org](https://www.python.org/downloads/) (with Tk, as its
-   installer does by default), then run `dmlauncher.py` from the zip's folder (double-click it, or
-   `py dmlauncher.py`). Pick your disc image; the first time, press Download on the Update tab, then Build; after
-   that, Play. Releases up to v1.2.11 had a program, `Dave Mirra Freestyle BMX.exe`, that does the same.
+   file and the official Python that RecompLauncher runs it with (signed by the Python Software Foundation, which virus
+   scanners trust far more than the program it replaces). Install Python 3 from
+   [python.org](https://www.python.org/downloads/) (with Tk, as its installer does by default), then run
+   `dmlauncher.py` from the zip's folder (double-click it, or `py dmlauncher.py`). Pick your disc image; the first
+   time, press Download on the Update tab, then Build; after that, Play. Releases up to v1.2.11 had a program,
+   `Dave Mirra Freestyle BMX.exe`, that does the same. Updating such an install by hand: delete its old program and
+   `_internal` folder, then move the new zip's folder contents into it. Your `tools`, `project`, `work`, `game` (saves
+   and settings), `launcher.json` and `Dave Mirra BMX` folder stay.
 4. Without RecompLauncher on Linux: download the `.AppImage` or the `.tar.xz` from the
    [releases page](https://github.com/ADHD-TISM/Dave-Mirra-Recomp/releases) and start the program in it. Since v1.2.10
    the `.tar.xz` holds one folder, `Dave Mirra Freestyle BMX`. Updating an install from v1.2.9 or older by hand: unpack
@@ -297,7 +300,7 @@ window and prints `progress <0 to 1> <text>` lines. It checks each disc image fi
 or another game's prints `wrong-input <input id> <reason>` and exits with 2 before anything is downloaded (a damaged
 `.chd` can also show later, while it is written out), so
 RecompLauncher's setup screen asks for that disc again. A finished build leaves `game/<id>/prepared`, the file
-`prepare.done` names, so RecompLauncher knows the game is built. Play runs `"Dave Mirra Freestyle BMX.exe" run --game <id>
+`prepare.done` names, so RecompLauncher knows the game is built. Play runs `... -I {install}/dmlauncher.py run --game <id>
 --disc <.cue> --data <folder> [game options]`, which starts the game, waits for it and exits with the game's own code
 (0 when quit, 1 on a fatal error), or with 4 when it cannot start the game (not built, or the disc image has moved).
 When RecompLauncher's Close Game ends the launcher, the game closes as by its close button (it is ended 10 seconds later
@@ -309,16 +312,17 @@ RecompLauncher's Big Picture mode (`RECOMPLAUNCHER_MODE=bigpicture`) the game st
 setting is passed on its command line. Started by RecompLauncher (any `RECOMPLAUNCHER_MODE`), the game leaves the
 gamepad alone (no buttons, no rumble) while another window has taken the front from it, such as RecompLauncher's overlay;
 started any other way, a gamepad also works with the window behind others, as before.
-Started without these words, the launcher opens its window as before.
+Started without these words, the launcher opens its window, where Python has Tk; the Windows release's Python has none.
+Its program started with nothing at all (a double click, or Play after RecompLauncher's setup was skipped) shows a
+message that says to add the game in RecompLauncher (`sitecustomize.py` in its `python` folder, which
+`launcher/mkrelease.py` adds; the zip's `python312._pth` turns `import site` on for it).
 
-For a Windows release, build PyInstaller's bootloader from source first, so the launcher does not carry the prebuilt
-one that virus scanners flag in many other programs: `sh launcher/build_bootloader.sh` (downloads the pinned PyInstaller
-source from PyPI, about 4.4 MB, checks its SHA-256 and builds it with Microsoft's compiler: Visual Studio or its Build
-Tools, with the C++ tools), then
-`PYI_SRC=build/pyinstaller-src-msvc/pyinstaller-6.22.3 sh launcher/release.sh <version>`. `COMPILER=gcc` before the first
-command builds with MinGW-w64 gcc instead, into `build/pyinstaller-src`. On VirusTotal (test builds, 2026-12-09), 1
-engine flagged each `.zip` with Microsoft's and 2 with gcc; 2 flagged each program either way. The program also carries
-Windows version information, with `<version>`'s first three numbers.
+A Windows release: `PY_EMBED_ZIP=<python.org's python-3.12.8-embed-amd64.zip> sh launcher/release.sh <version>`. To
+pack the PyInstaller program by hand instead (`launcher/build_exe.sh`), build PyInstaller's bootloader from source
+first, so the program does not carry the prebuilt one that virus scanners flag in many other programs:
+`sh launcher/build_bootloader.sh` (downloads the pinned PyInstaller source from PyPI, about 4.4 MB, checks its SHA-256
+and builds it with Microsoft's compiler), then `PYI_SRC=build/pyinstaller-src-msvc/pyinstaller-6.22.3 sh
+launcher/build_exe.sh`. On VirusTotal (test builds, 2026-12-09), such a program still drew 2 flags.
 
 ### Recomp Achievements
 

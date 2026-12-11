@@ -122,7 +122,8 @@ SDL_WIN_SHA256 = "42405cc9ca65d520f23bc62d99edcf836738426917cd1aa7a3c5f17bcaa95c
 SDL_WIN_FILES = ("SDL2.dll", "README-SDL.txt")   # SDL asks for README-SDL.txt (it names the zlib licence) to go with the DLL
 # SDL2.dll in that zip: an install is checked by it (a newer release, or a damaged file, is fetched again by Download)
 SDL_WIN_DLL_SHA256 = "58f0a2af6653445b48e58ace6890fbe237bf76452c9743e800358d6b935ded64"
-# Python for the code translator, used only when the launcher itself is a packaged exe.
+# Python for the code translator, downloaded only when the launcher itself is a PyInstaller program (a Windows release
+# from v1.2.12 brings this same Python in its python folder: launcher/mkrelease.py).
 PY_URL = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
 

@@ -27,7 +27,7 @@
       {
         "id": "downloads",
         "label": "Download the build tools and the project's source",
-        "note": "From GitHub, kept in the game's folder: this project's source, and on Windows the llvm-mingw C compiler, a small Python and SDL2 for PlayStation and other gamepads (about 200 MB). On Linux the system's compiler and SDL2 are used; on a Steam Deck a small compiler (Zig) and SDL2's headers are downloaded.",
+        "note": "From GitHub, kept in the game's folder: this project's source, and on Windows the llvm-mingw C compiler and SDL2 for PlayStation and other gamepads (about 200 MB). On Linux the system's compiler and SDL2 are used; on a Steam Deck a small compiler (Zig) and SDL2's headers are downloaded.",
         "required": true,
         "args": ["--accept-downloads"]
       }
