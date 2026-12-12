@@ -82,6 +82,7 @@ int g_fullscreen, g_integer_scale, g_filter, g_aspect;   /* filter: 0 nearest, 1
 int g_scale_auto = 1;   /* step the internal resolution down when the machine cannot keep up */
 int g_renderer = 2;                                       /* 0 = gl, 1 = vulkan, 2 = auto (default): see host_init; a backend that cannot start falls back */
 int g_upscale, g_fsr_sharp = 80;                          /* upscale: 0 = plain, 1 = FSR 1; sharpness 0..100 */
+int g_antialias;                                            /* 0 off, 1 FXAA */
 int g_vsync;                                              /* 1 = frames wait for the monitor's refresh (no tearing); 0 = shown at once, as before */
 static int win_w = 960, win_h = 720;                      /* window_size */
 extern int g_ws_kq; extern unsigned g_gte_rtp;
@@ -193,6 +194,7 @@ int host_set_option(const char *name, const char *val) {
         else return 0;
         return 1;
     }
+    if (!_stricmp(name, "antialias")) { if (!_stricmp(val, "off")) g_antialias = 0; else if (!_stricmp(val, "fxaa")) g_antialias = 1; else return 0; return 1; }
     if (!_stricmp(name, "upscale")) { if (!_stricmp(val, "off")) g_upscale = 0; else if (!_stricmp(val, "fsr")) g_upscale = 1; else return 0; return 1; }
     if (!_stricmp(name, "vsync")) { if (!strcmp(val, "0")) g_vsync = 0; else if (!strcmp(val, "1")) g_vsync = 1; else return 0; return 1; }
     if (!_stricmp(name, "fsr_sharpness")) { int v = atoi(val); if (v < 0 || v > 100) return 0; g_fsr_sharp = v; return 1; }
@@ -357,6 +359,8 @@ static void config_write_default(const char *path) {
                "# off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100\n"
                "upscale = off\n"
                "fsr_sharpness = 80\n"
+               "# off, or fxaa = smooth the stair steps on edges before the picture is enlarged (OpenGL and Vulkan)\n"
+               "antialias = off\n"
                "# 1 = frames are shown only at the monitor's refresh, so the picture never tears (Vulkan and OpenGL). Where the\n"
                "# driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, with gaps in the sound) and\n"
                "# fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as\n"
@@ -869,7 +873,7 @@ static void present(void) {
     f.fb = fb; f.fb_w = fb_w; f.fb_h = fb_h;
     f.on_gpu = fb_on_gpu; for (int i = 0; i < 4; i++) f.box[i] = gpu_box[i];
     f.cw = cw; f.ch = ch; f.w = w; f.h = h;
-    f.filter = g_filter; f.upscale = g_upscale; f.fsr_sharp = g_fsr_sharp;
+    f.filter = g_filter; f.upscale = g_upscale; f.fsr_sharp = g_fsr_sharp; f.fxaa = g_antialias;
     f.grab = want_grab; f.vsync = g_vsync;
     gfx->present(&f);
     /* scale = match follows the window from the next frame: changed only after this frame is shown, since the new scale

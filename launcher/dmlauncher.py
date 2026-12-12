@@ -1844,6 +1844,8 @@ SETTINGS = [
     ("upscale", "Video", "Upscaler", "choice", ["off", "fsr"], "off",
      "off = plain, fsr = AMD FidelityFX Super Resolution 1 (F9 toggles); fsr_sharpness 0..100"),
     ("fsr_sharpness", "Video", "FSR sharpness (0-100)", "combo", ["0", "25", "50", "80", "100"], "80", None),
+    ("antialias", "Video", "Anti-aliasing", "choice", ["off", "fxaa"], "off",
+     "off, or fxaa = smooth the stair steps on edges before the picture is enlarged (OpenGL and Vulkan)"),
     ("vsync", "Video", "VSync (no tearing)", "bool", B01, "0",
      "1 = frames are shown only at the monitor's refresh, so the picture never tears (Vulkan and OpenGL). Where the "
      "driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, with gaps in the sound) and "

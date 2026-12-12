@@ -42,8 +42,12 @@ static VkBuffer rb; static VkDeviceMemory rb_mem; static void *rb_map; static si
 static uint32_t *grab; static int grab_w, grab_h, grab_ok;
 /* FSR: two passes. fsr_possible: the device lets the swapchain image be drawn into; fsr_ok: the pipelines were made. */
 static int fsr_possible, fsr_ok;
-static VkRenderPass rp_a, rp_b; static VkSampler samp; static VkDescriptorSetLayout dsl; static VkDescriptorPool dpool; static VkDescriptorSet dset[2];
-static VkPipelineLayout playout; static VkPipeline pipe_easu, pipe_rcas;
+static VkRenderPass rp_a, rp_b; static VkSampler samp, samp_lin; static VkDescriptorSetLayout dsl; static VkDescriptorPool dpool;
+static VkDescriptorSet dset[4];   /* 0 the picture (EASU), 1 EASU's output (RCAS), 2 the picture, filtered linearly (FXAA), 3 FXAA's output (EASU) */
+static VkPipelineLayout playout; static VkPipeline pipe_easu, pipe_rcas, pipe_fxaa;
+/* FXAA (antialias = fxaa): one pass at the picture's size into aimg, which the blit or FSR then reads instead of the
+   picture. It needs what FSR needs (fsr_ok) and its own pipeline. */
+static VkImage aimg; static VkDeviceMemory aimg_mem; static VkImageView aview; static VkFramebuffer afb; static int aimg_w, aimg_h, aimg_fail_w, aimg_fail_h;
 static VkImage fimg; static VkDeviceMemory fimg_mem; static VkImageView fview; static VkFramebuffer ffb; static int fimg_w, fimg_h;   /* EASU's output */
 static VkImageView sview[MAX_IMAGES]; static VkFramebuffer sfb[MAX_IMAGES];                                                    /* RCAS draws into these */
 typedef struct { float in[2], out[2], origin[2], con; } FsrPush;
@@ -116,10 +120,13 @@ static int make_picture(int w, int h, int with_stage) {
             disable_fsr();
             return 1;
         }
-        VkDescriptorImageInfo di = { .sampler = samp, .imageView = pic_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset[0], .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di };
-        vkUpdateDescriptorSets(vkc.dev, 1, &wr, 0, NULL);
+        VkDescriptorImageInfo di[2] = { { .sampler = samp, .imageView = pic_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+                                        { .sampler = samp_lin, .imageView = pic_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } };
+        VkWriteDescriptorSet wr[2] = { { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset[0], .descriptorCount = 1,
+                                         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di[0] },
+                                       { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset[2], .descriptorCount = 1,
+                                         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di[1] } };
+        vkUpdateDescriptorSets(vkc.dev, pipe_fxaa ? 2 : 1, wr, 0, NULL);
     }
     return 1;
 picture_failed:
@@ -161,6 +168,42 @@ static int make_fsr_target(int w, int h) {   /* what EASU draws, at the size the
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di };
     vkUpdateDescriptorSets(vkc.dev, 1, &wr, 0, NULL);
     fimg_w = w; fimg_h = h;
+    return 1;
+}
+
+static void free_aa(void) {
+    if (afb) vkDestroyFramebuffer(vkc.dev, afb, NULL);
+    if (aview) vkDestroyImageView(vkc.dev, aview, NULL);
+    if (aimg) vkDestroyImage(vkc.dev, aimg, NULL);
+    if (aimg_mem) vkFreeMemory(vkc.dev, aimg_mem, NULL);
+    afb = VK_NULL_HANDLE; aview = VK_NULL_HANDLE; aimg = VK_NULL_HANDLE; aimg_mem = VK_NULL_HANDLE; aimg_w = aimg_h = 0;
+}
+static int make_aa(int w, int h) {   /* what FXAA draws, at the picture's size; the blit and EASU read it */
+    vkDeviceWaitIdle(vkc.dev);
+    free_aa();
+    VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
+        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+    if (vkCreateImage(vkc.dev, &ii, NULL, &aimg) != VK_SUCCESS) { aimg = VK_NULL_HANDLE; return 0; }
+    VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, aimg, &mr);
+    int t = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (t < 0) t = vk_find_mem(mr.memoryTypeBits, 0);
+    if (t < 0) { free_aa(); return 0; }
+    VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)t };
+    if (vkAllocateMemory(vkc.dev, &ai, NULL, &aimg_mem) != VK_SUCCESS) { aimg_mem = VK_NULL_HANDLE; free_aa(); return 0; }
+    if (vkBindImageMemory(vkc.dev, aimg, aimg_mem, 0) != VK_SUCCESS) { free_aa(); return 0; }
+    VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = aimg, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+    if (vkCreateImageView(vkc.dev, &vi, NULL, &aview) != VK_SUCCESS) { aview = VK_NULL_HANDLE; free_aa(); return 0; }
+    VkFramebufferCreateInfo fi = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp_a, .attachmentCount = 1, .pAttachments = &aview,
+        .width = (uint32_t)w, .height = (uint32_t)h, .layers = 1 };
+    if (vkCreateFramebuffer(vkc.dev, &fi, NULL, &afb) != VK_SUCCESS) { afb = VK_NULL_HANDLE; free_aa(); return 0; }
+    VkDescriptorImageInfo di = { .sampler = samp, .imageView = aview, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset[3], .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di };
+    vkUpdateDescriptorSets(vkc.dev, 1, &wr, 0, NULL);
+    aimg_w = w; aimg_h = h;
     return 1;
 }
 
@@ -267,10 +310,13 @@ static int make_swapchain(int cw, int ch) {
 
 static void teardown(void) {
     if (vkc.dev) gvk_shutdown();
-    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); free_mid(); mid_fail_w = mid_fail_h = 0; vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
+    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); free_mid(); mid_fail_w = mid_fail_h = 0; free_aa(); aimg_fail_w = aimg_fail_h = 0; vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
     if (vkc.dev) {
         if (pipe_easu) vkDestroyPipeline(vkc.dev, pipe_easu, NULL);
         if (pipe_rcas) vkDestroyPipeline(vkc.dev, pipe_rcas, NULL);
+        if (pipe_fxaa) vkDestroyPipeline(vkc.dev, pipe_fxaa, NULL);
+        if (samp_lin) vkDestroySampler(vkc.dev, samp_lin, NULL);
+        pipe_fxaa = VK_NULL_HANDLE; samp_lin = VK_NULL_HANDLE;
         if (playout) vkDestroyPipelineLayout(vkc.dev, playout, NULL);
         if (dpool) vkDestroyDescriptorPool(vkc.dev, dpool, NULL);
         if (dsl) vkDestroyDescriptorSetLayout(vkc.dev, dsl, NULL);
@@ -414,12 +460,14 @@ static int fsr_setup(void) {
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
     VkDescriptorSetLayoutBinding lb = { .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT };
     VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &lb };
-    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 };
-    VkDescriptorPoolCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2, .poolSizeCount = 1, .pPoolSizes = &ps };
+    VkSamplerCreateInfo sl = si; sl.magFilter = VK_FILTER_LINEAR; sl.minFilter = VK_FILTER_LINEAR;   /* FXAA samples between pixels */
+    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 };
+    VkDescriptorPoolCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 4, .poolSizeCount = 1, .pPoolSizes = &ps };
     if (vkCreateSampler(vkc.dev, &si, NULL, &samp) != VK_SUCCESS || vkCreateDescriptorSetLayout(vkc.dev, &li, NULL, &dsl) != VK_SUCCESS
         || vkCreateDescriptorPool(vkc.dev, &pi, NULL, &dpool) != VK_SUCCESS) return 0;
-    VkDescriptorSetLayout both[2] = { dsl, dsl };
-    VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 2, .pSetLayouts = both };
+    if (!blit_linear || vkCreateSampler(vkc.dev, &sl, NULL, &samp_lin) != VK_SUCCESS) samp_lin = VK_NULL_HANDLE;   /* then no FXAA */
+    VkDescriptorSetLayout all[4] = { dsl, dsl, dsl, dsl };
+    VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 4, .pSetLayouts = all };
     if (vkAllocateDescriptorSets(vkc.dev, &ai, dset) != VK_SUCCESS) return 0;
     VkPushConstantRange pr = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FsrPush) };
     VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pr };
@@ -429,6 +477,10 @@ static int fsr_setup(void) {
     VkShaderModule vs = vk_make_module(spv_fullscreen_vert, sizeof spv_fullscreen_vert / 4), fe = vk_make_module(spv_fsr_easu_frag, sizeof spv_fsr_easu_frag / 4),
                    fr = vk_make_module(spv_fsr_rcas_frag, sizeof spv_fsr_rcas_frag / 4);
     if (rp_a && rp_b && vs && fe && fr) { pipe_easu = make_pipeline(vs, fe, rp_a); pipe_rcas = make_pipeline(vs, fr, rp_b); }
+    if (rp_a && vs && samp_lin) {   /* FXAA is optional: FSR works without it */
+        VkShaderModule fx = vk_make_module(spv_fxaa_frag, sizeof spv_fxaa_frag / 4);
+        if (fx) { pipe_fxaa = make_pipeline(vs, fx, rp_a); vkDestroyShaderModule(vkc.dev, fx, NULL); }
+    }
     if (vs) vkDestroyShaderModule(vkc.dev, vs, NULL);
     if (fe) vkDestroyShaderModule(vkc.dev, fe, NULL);
     if (fr) vkDestroyShaderModule(vkc.dev, fr, NULL);
@@ -584,9 +636,18 @@ static void vk_present(const GfxFrame *f) {
         fprintf(stderr, "[video] Vulkan: no room for the %dx%d sharp bilinear image; using smooth\n", pic_w * kx, pic_h * ky);
         mid_fail_w = pic_w * kx; mid_fail_h = pic_h * ky; sbl = 0;
     }
+    int aa = fsr_ok && pipe_fxaa && f->fxaa && !(pic_w == aimg_fail_w && pic_h == aimg_fail_h);   /* FXAA: into aimg first, read instead of pic */
+    if (f->fxaa && !(fsr_ok && pipe_fxaa)) {
+        static int said; if (!said) { said = 1; fprintf(stderr, "[video] Vulkan: FXAA is not available on this device; the picture is shown without it\n"); }
+    }
+    if (aa && (aimg_w != pic_w || aimg_h != pic_h) && !make_aa(pic_w, pic_h)) {   /* a size that failed is not tried every frame */
+        fprintf(stderr, "[video] Vulkan: no room for the %dx%d FXAA image; the picture is shown without it\n", pic_w, pic_h);
+        aimg_fail_w = pic_w; aimg_fail_h = pic_h; aa = 0;
+    }
     if (f->on_gpu) gvk_flush();   /* the renderer's queued drawing goes to the queue before this frame's commands */
     vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, UINT64_MAX);
     if (!sbl && mid) free_mid();   /* the last frame that used it is done (one command buffer, its fence waited on) */
+    if (!aa && aimg) free_aa();
     if (!f->on_gpu) memcpy(stage_map, f->fb, (size_t)f->fb_w * f->fb_h * 4);
     uint32_t idx = 0;
     VkResult r = vkAcquireNextImageKHR(vkc.dev, swap, UINT64_MAX, acq, VK_NULL_HANDLE, &idx);
@@ -602,6 +663,19 @@ static void vk_present(const GfxFrame *f) {
     VkBufferImageCopy bc = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { (uint32_t)pic_w, (uint32_t)pic_h, 1 } };
     if (f->on_gpu) gvk_present_copy(cb, pic, f->box[0], f->box[1], f->box[2], f->box[3]);
     else vkCmdCopyBufferToImage(cb, stage, pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+    if (aa) {   /* FXAA: pic -> aimg, at the picture's size; aimg is left in SHADER_READ_ONLY (rp_a) */
+        barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, XFER, FRAG);
+        FsrPush ap = { .in = { (float)pic_w, (float)pic_h }, .out = { (float)pic_w, (float)pic_h } };
+        VkViewport av = { 0, 0, (float)pic_w, (float)pic_h, 0, 1 }; VkRect2D as = { { 0, 0 }, { (uint32_t)pic_w, (uint32_t)pic_h } };
+        VkRenderPassBeginInfo abi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp_a, .framebuffer = afb, .renderArea = as };
+        vkCmdBeginRenderPass(cb, &abi, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_fxaa);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, playout, 0, 1, &dset[2], 0, NULL);
+        vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof ap, &ap);
+        vkCmdSetViewport(cb, 0, 1, &av); vkCmdSetScissor(cb, 0, 1, &as);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRenderPass(cb);
+    }
     VkImage si = simg[idx];
     int want = f->grab;
     size_t need = (size_t)sext.width * sext.height * 4;
@@ -610,14 +684,14 @@ static void vk_present(const GfxFrame *f) {
         if (vk_make_buffer(need, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rb, &rb_mem, &rb_map)) rb_size = need; else { vk_free_buffer(&rb, &rb_mem, &rb_map); want = 0; }
     }
     if (fsr) {
-        barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, XFER, FRAG);
+        if (!aa) barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, XFER, FRAG);
         FsrPush pc = { .in = { (float)pic_w, (float)pic_h }, .out = { (float)w, (float)h }, .origin = { (float)x0, (float)y0 },
                        .con = (float)exp2(-(1.0 - f->fsr_sharp / 100.0) * 2.0) };
         VkViewport vp = { 0, 0, (float)w, (float)h, 0, 1 }; VkRect2D sc = { { 0, 0 }, { (uint32_t)w, (uint32_t)h } };
         VkRenderPassBeginInfo rbi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp_a, .framebuffer = ffb, .renderArea = sc };
         vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);   /* EASU: the picture, enlarged to the size it has in the window */
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_easu);
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, playout, 0, 1, &dset[0], 0, NULL);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, playout, 0, 1, &dset[aa ? 3 : 0], 0, NULL);
         vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
         vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc);
         vkCmdDraw(cb, 3, 1, 0, 0);
@@ -635,19 +709,21 @@ static void vk_present(const GfxFrame *f) {
         vkCmdDraw(cb, 3, 1, 0, 0);
         vkCmdEndRenderPass(cb);   /* the image is left in TRANSFER_SRC */
     } else {
-        barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
+        /* rp_a's dependency to outside already made FXAA's writes visible to transfer reads at XFER: this chains to it */
+        if (aa) barrier(aimg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
+        else barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
         barrier(si, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, XFER, XFER);   /* the acquire semaphore waits at XFER */
         VkClearColorValue black = { .float32 = { 0, 0, 0, 1 } };
         VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         vkCmdClearColorImage(cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
         VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT };
         vkCmdPipelineBarrier(cb, XFER, XFER, 0, 1, &mb, 0, NULL, 0, NULL);
-        VkImage src = pic; int sw = pic_w, sh = pic_h;
+        VkImage src = aa ? aimg : pic; int sw = pic_w, sh = pic_h;   /* aimg has the picture's size */
         if (sbl) {   /* sharp bilinear: first the whole-number enlargement with the nearest filter, into mid */
             barrier(mid, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, XFER, XFER);
             VkImageBlit up = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { pic_w, pic_h, 1 } },
                                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { mid_w, mid_h, 1 } } };
-            vkCmdBlitImage(cb, pic, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &up, VK_FILTER_NEAREST);
+            vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &up, VK_FILTER_NEAREST);
             barrier(mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
             src = mid; sw = mid_w; sh = mid_h;
         }

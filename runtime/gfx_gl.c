@@ -21,6 +21,7 @@
 #endif
 
 static int gl_tw, gl_th; static GLuint gl_tex;
+static GLuint src_tex;   /* what the window passes read this frame: gl_tex, or FXAA's output */
 
 /* The picture is drawn as one textured quad so the graphics card does the
    enlarging (and the smooth filter). Without OpenGL the platform stretches it. */
@@ -183,11 +184,11 @@ static int fsr_present(const GfxFrame *f) {
         p_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fsr_tex, 0);
         GLenum st = p_CheckFramebufferStatus(GL_FRAMEBUFFER);
         p_BindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[video] FSR render target is not usable; using the plain picture\n"); fsr_state = -1; glBindTexture(GL_TEXTURE_2D, gl_tex); return 0; }
+        if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[video] FSR render target is not usable; using the plain picture\n"); fsr_state = -1; glBindTexture(GL_TEXTURE_2D, src_tex); return 0; }
         fsr_tw = w; fsr_th = h;
     }
-    /* pass 1: EASU, input picture -> w x h target */
-    glBindTexture(GL_TEXTURE_2D, gl_tex);
+    /* pass 1: EASU, input picture (after FXAA if it is on) -> w x h target */
+    glBindTexture(GL_TEXTURE_2D, src_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     p_BindFramebuffer(GL_FRAMEBUFFER, fsr_fbo);
     glViewport(0, 0, w, h);
@@ -240,6 +241,66 @@ static int sbl_use(int fb_w, int fb_h, int w, int h) {   /* 1: the program is bo
     p_Uniform2f(p_GetUniformLocation(sbl_prog, "k"), (float)kx, (float)ky);
     return 1;
 }
+/* FXAA (antialias = fxaa): fast approximate anti-aliasing after Timothy Lottes' FXAA, one pass at the picture's own
+   size into fx_tex; the filters and FSR then read fx_tex instead of gl_tex (src_tex). The same shader for Vulkan is
+   runtime/shaders/fxaa.frag. The edge's direction comes from the four diagonal neighbours' brightness; two or four
+   samples along it are blended, and the wider blend is kept only if it stays inside the neighbours' range. */
+static const char *const fxaa_src =
+"#version 330 core\n"
+"in vec2 uv; uniform sampler2D tex; uniform vec2 inSize; out vec4 fragColor;\n"
+"float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+"void main() {\n"
+"  vec2 px = 1.0 / inSize;\n"
+"  vec3 cNW = texture(tex, uv + vec2(-1.0, -1.0) * px).rgb, cNE = texture(tex, uv + vec2(1.0, -1.0) * px).rgb;\n"
+"  vec3 cSW = texture(tex, uv + vec2(-1.0, 1.0) * px).rgb, cSE = texture(tex, uv + vec2(1.0, 1.0) * px).rgb;\n"
+"  vec3 cM = texture(tex, uv).rgb;\n"
+"  float lNW = luma(cNW), lNE = luma(cNE), lSW = luma(cSW), lSE = luma(cSE), lM = luma(cM);\n"
+"  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));\n"
+"  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));\n"
+"  float reduce = max((lNW + lNE + lSW + lSE) * (0.25 / 8.0), 1.0 / 128.0);\n"
+"  float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);\n"
+"  dir = clamp(dir * rcpMin, vec2(-8.0), vec2(8.0)) * px;\n"
+"  vec3 a = 0.5 * (texture(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);\n"
+"  vec3 b = a * 0.5 + 0.25 * (texture(tex, uv - dir * 0.5).rgb + texture(tex, uv + dir * 0.5).rgb);\n"
+"  float lB = luma(b);\n"
+"  fragColor = vec4((lB < lMin || lB > lMax) ? a : b, 1.0);\n"
+"}\n";
+static GLuint fx_prog, fx_fbo, fx_tex; static int fx_state, fx_tw, fx_th;   /* state: 0 untried, 1 ready, -1 unavailable */
+static int fxaa_pass(int fb_w, int fb_h) {   /* 1: fx_tex holds the picture with FXAA and is bound; 0: use the picture as it is */
+    if (fx_state == 0) {
+        fx_state = -1;
+        if (LOADGL(p_UseProgram, "glUseProgram") && LOADGL(p_GetUniformLocation, "glGetUniformLocation") && LOADGL(p_Uniform1i, "glUniform1i")
+            && LOADGL(p_Uniform2f, "glUniform2f") && LOADGL(p_GenFramebuffers, "glGenFramebuffers") && LOADGL(p_BindFramebuffer, "glBindFramebuffer")
+            && LOADGL(p_FramebufferTexture2D, "glFramebufferTexture2D") && LOADGL(p_CheckFramebufferStatus, "glCheckFramebufferStatus")
+            && (fx_prog = gls_program(gls_vs_plain, fxaa_src, "FXAA"))) {
+            p_GenFramebuffers(1, &fx_fbo); glGenTextures(1, &fx_tex); fx_state = 1;
+        } else fprintf(stderr, "[video] FXAA is not available on this graphics driver; the picture is shown without it\n");
+    }
+    if (fx_state < 0) return 0;
+    if (fb_w != fx_tw || fb_h != fx_th) {
+        glBindTexture(GL_TEXTURE_2D, fx_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, fb_w, fb_h, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        p_BindFramebuffer(GL_FRAMEBUFFER, fx_fbo);
+        p_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fx_tex, 0);
+        GLenum st = p_CheckFramebufferStatus(GL_FRAMEBUFFER);
+        p_BindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, gl_tex);
+        if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[video] FXAA render target is not usable; the picture is shown without it\n"); fx_state = -1; return 0; }
+        fx_tw = fb_w; fx_th = fb_h;
+    }
+    glBindTexture(GL_TEXTURE_2D, gl_tex);   /* the samples between pixels need the linear filter */
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    p_BindFramebuffer(GL_FRAMEBUFFER, fx_fbo);
+    glViewport(0, 0, fb_w, fb_h);
+    p_UseProgram(fx_prog);
+    p_Uniform1i(p_GetUniformLocation(fx_prog, "tex"), 0);
+    p_Uniform2f(p_GetUniformLocation(fx_prog, "inSize"), (float)fb_w, (float)fb_h);
+    gls_quad(-1, 1, 1, -1, 0, 1, 1, 0);   /* v runs bottom up here, so fx_tex's rows run top down like gl_tex's */
+    p_BindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, fx_tex);
+    return 1;
+}
 static void gl_setup(void) {
     glGenTextures(1, &gl_tex); glBindTexture(GL_TEXTURE_2D, gl_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);   /* clamp to edge */
@@ -272,12 +333,15 @@ static void gl_present(const GfxFrame *f) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, fb_w, fb_h, 0, 0x80E1 /* BGRA */, GL_UNSIGNED_BYTE, f->fb);
         gl_tw = fb_w; gl_th = fb_h;
     } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, fb_w, fb_h, 0x80E1, GL_UNSIGNED_BYTE, f->fb);
-    if (f->upscale && fsr_present(f)) { grab_and_swap(cw, ch, f->grab); return; }
+    src_tex = gl_tex;
+    if (f->fxaa && fxaa_pass(fb_w, fb_h)) { src_tex = fx_tex; glViewport(0, 0, cw, ch); }   /* fx_tex is bound now */
+    if (f->upscale && fsr_present(f)) { glBindTexture(GL_TEXTURE_2D, gl_tex); grab_and_swap(cw, ch, f->grab); return; }
     int flt = f->filter ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, flt); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flt);
     float qx = (float)w / (float)cw, qy = (float)h / (float)ch;
     if (f->filter != 2 || !sbl_use(fb_w, fb_h, w, h)) gls_use(gls_plain_program());
     gls_quad(-qx, qy, qx, -qy, 0, 0, 1, 1);
+    glBindTexture(GL_TEXTURE_2D, gl_tex);   /* the next frame's picture is copied into gl_tex */
     grab_and_swap(cw, ch, f->grab);
 }
 

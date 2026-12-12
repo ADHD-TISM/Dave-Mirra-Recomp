@@ -42,7 +42,7 @@ Shipped since the last refresh (`ad36e7f`, v1.2.8):
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 6 | Anti-aliasing | None | Supersampling through `scale` only | FXAA, SMAA, MSAA |
+| 6 | Anti-aliasing | Partial | Supersampling through `scale`; `antialias = fxaa` (one pass at the internal picture's size before it is enlarged; OpenGL and Vulkan, where Vulkan can draw into images; 2026-12-12; not played by hand) | SMAA, MSAA; FXAA in the plain window |
 | 7 | ReShade | None | — | Depth buffer without HUD. Needs the GPU renderer; the CPU renderer has no depth to give |
 | 12 | Audio | Partial | Master volume, SPU reverb, SDL resampler; Windows waveOut starts after a 3072-frame cushion and steers the queue toward it, CD/XA waits for about 0.1 s of sound after its ring runs empty (v1.2.13; queue 2525 to 3963 frames in a 45 s intro run, no underrun; not checked by ear) | Music/SFX buses, device picker |
 | 13 | Quality-of-life | Partial | Fast-forward key, `skip_intro`, clean Exit | Screenshot key, accessibility options |
@@ -94,6 +94,6 @@ Main item now (the user's word, relayed by the release session 2026-12-12): reso
 16. 2D layers (sprites, movies) scaled apart from 3D. **Waits on the user's decision**: sprites and movie frames have no detail beyond 1x, so this means choosing a smoothing filter for them, and smoothing tiled sprites and fonts makes seams at tile edges (the acceptance asks for none).
 17. ~~Vertex precision (polygon wobble, cracks, seams, sprite gaps).~~ Done 2026-12-12 (`vertex_precision`). Sprites are whole-pixel rectangles drawn as blocks, so they have no gaps to close. Not done: true-perspective texture mapping (PGXP's other half), wobble not judged in motion by hand.
 18. ~~FSR 2/3, DLSS, XeSS: find first whether motion vectors can come from GTE output; report before building.~~ Studied 2026-12-12 (`docs/temporal-upscalers.md`): not without a recompiler change, because nothing ties a corner in one frame to the same corner in the last one. Recommendation: do not build it now. **Waits on the user's decision** if it is wanted anyway.
-19. FXAA or SMAA (6).
+19. ~~FXAA or SMAA (6).~~ FXAA done 2026-12-12 (`antialias`).
 
 Acceptance (the user's terms, stricter than the checklist): 4x at 3440x1440 holds 60 fps; no seams on UI or fonts at 1x, 2x, 4x and 8x; both games checked.
