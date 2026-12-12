@@ -252,6 +252,8 @@ static void gl_present(const GfxFrame *f) {
     grab_and_swap(cw, ch, f->grab);
 }
 
+static int gl_max_tex;   /* GL_MAX_TEXTURE_SIZE, read at init */
+static int gfx_gl_max_picture(void) { return gl_max_tex; }
 static int gfx_gl_init(int w, int h, const char *title) {
     const char *tst = getenv("DMRECOMP_GFX_TEST");   /* a test hook (a list): "nogl" behaves like a machine without OpenGL 3.3 */
     if (tst && strstr(tst, "nogl")) { fprintf(stderr, "[video] no OpenGL 3.3 core context (DMRECOMP_GFX_TEST)\n"); return 0; }
@@ -262,6 +264,7 @@ static int gfx_gl_init(int w, int h, const char *title) {
         return 0;
     }
     gl_setup();
+    { GLint m = 0; glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &m); gl_max_tex = m > 0 ? (int)m : 0; }
     plat_surface_show();
     return 1;
 }
@@ -270,7 +273,7 @@ static const u32 *gfx_gl_grab(int *w, int *h) { if (!grab_ok) return NULL; grab_
 
 const GfxBackend gfx_gl_backend = {
     .name = "OpenGL", .hw = 1,
-    .init = gfx_gl_init, .present = gfx_gl_present, .grab = gfx_gl_grab,
+    .init = gfx_gl_init, .present = gfx_gl_present, .grab = gfx_gl_grab, .max_picture = gfx_gl_max_picture,
     .r_init = glg_init, .r_submit = glg_submit, .r_mask = glg_mask,
     .r_dirty = glg_dirty, .r_flush = glg_flush, .r_read = glg_read
 };

@@ -138,7 +138,9 @@ static int menu_wide_at(void) {   /* which of the shapes is set; -1 for one type
 /* the entry's value as shown, and (ini) as the settings file spells it; "" for an entry without a value */
 static const char *menu_value(int item, int ini) {
     switch (item) {
-    case MI_SCALE: return g_gpu_scale == 1 ? (ini ? "1" : "1x") : g_gpu_scale == 2 ? (ini ? "2" : "2x") : (ini ? "4" : "4x");   /* short: the label is long */
+    case MI_SCALE:   /* short: the label is long */
+        if (!g_gpu_scale) return "match";   /* the scale it gives is in the window title */
+        return g_gpu_scale == 1 ? (ini ? "1" : "1x") : g_gpu_scale == 2 ? (ini ? "2" : "2x") : g_gpu_scale == 4 ? (ini ? "4" : "4x") : (ini ? "8" : "8x");
     case MI_FILTER: return g_filter ? "smooth" : ini ? "nearest" : "sharp";
     case MI_ASPECT: return g_aspect ? "stretch" : "4:3";
     case MI_FSR: return g_upscale ? (ini ? "fsr" : "on") : "off";
@@ -192,7 +194,6 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MenuSet now; menu_get(&now);
     int n = 0;
 #define MENU_PUT(field, item, apply) if (now.field != s->field) { apply; config_store(menu_ini[item], menu_value(item, 1)); n++; }
-    MENU_PUT(scale, MI_SCALE, (g_gpu_scale = s->scale, gpu_set_scale()))
     MENU_PUT(filter, MI_FILTER, g_filter = s->filter)
     MENU_PUT(aspect, MI_ASPECT, g_aspect = s->aspect)
     MENU_PUT(upscale, MI_FSR, g_upscale = s->upscale)
@@ -211,6 +212,7 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MENU_PUT(volume, MI_VOLUME, g_volume = s->volume)
     MENU_PUT(rumble, MI_RUMBLE, g_rumble = s->rumble)
     MENU_PUT(vsync, MI_VSYNC, g_vsync = s->vsync)
+    MENU_PUT(scale, MI_SCALE, (g_gpu_scale = s->scale, scale_apply()))   /* last: match goes by the window as fullscreen left it */
 #undef MENU_PUT
     if (n) show_settings();
     return n;
@@ -219,8 +221,7 @@ static char menu_note[64];   /* a line under the entries after Undo or Reset, un
 static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the one before */
     switch (item) {
     case MI_SCALE: {
-        int at = g_gpu_scale == 1 ? 0 : g_gpu_scale == 2 ? 1 : 2;
-        at = (at + dir + 3) % 3; g_gpu_scale = 1 << at; gpu_set_scale(); break;
+        g_gpu_scale = scale_step(g_gpu_scale, dir); scale_apply(); break;
     }
     case MI_FILTER: g_filter = !g_filter; break;
     case MI_ASPECT: g_aspect = !g_aspect; break;

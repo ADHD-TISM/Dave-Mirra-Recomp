@@ -212,7 +212,10 @@ int glg_init(int scale) {
     q_BindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, vtex);
     q_ActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, (GLuint)save0);
-    if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[gpu_gl] the picture target (a colour texture with a depth-stencil buffer) is not usable on this driver; using the CPU picture\n"); state = -1; return 0; }
+    if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[gpu_gl] the picture target (a colour texture with a depth-stencil buffer) is not usable on this driver; using the CPU picture\n");
+        if (scale <= 4) state = -1;   /* an 8x target can fail for its size alone: a smaller scale may still work, so it is not given up for good */
+        return 0;
+    }
     S = scale; qn = 0; tmp_w = tmp_h = 0;
     cur_chk = 0;   /* the stencil is new and undefined: gpu_set_scale's mask sync rebuilds it */
     dirty0 = 0; dirty1 = 511;

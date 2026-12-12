@@ -26,6 +26,7 @@ typedef struct GfxBackend {
     int  (*init)(int w, int h, const char *title);
     void (*present)(const GfxFrame *f);              /* draw and show one frame */
     const uint32_t *(*grab)(int *w, int *h);         /* the window picture of the last present that had grab set, or NULL; one-shot: the next call gives NULL */
+    int  (*max_picture)(void);                       /* after init: the widest and tallest picture it can show (texture or image limit), 0 = no limit known */
     /* the GPU hi-res renderer (gpu_gl = 1); see gpu_gl.h */
     int  (*r_init)(int scale);
     void (*r_submit)(const GPrim *p);

@@ -1811,15 +1811,16 @@ B01 = ["0", "1"]
 
 # (key, tab, label, kind, choices, default, comment)
 SETTINGS = [
-    ("scale", "Video", "Internal 3D resolution", "choice", ["1", "2", "4"], "1",
-     "Internal 3D resolution: 1 = original, 2 or 4 = sharper (F6 cycles while playing). The CPU draws it: 4 is 16 times the work, so use 2 on a laptop"),
+    ("scale", "Video", "Internal 3D resolution", "choice", ["1", "2", "4", "8", "match"], "1",
+     "Internal 3D resolution: 1 = original, 2, 4 or 8 = sharper, match = the largest that fits the window (F6 cycles while playing). "
+     "The CPU draws it: 4 is 16 times the work and 8 is 64 times, so use 2 on a laptop"),
     ("scale_auto", "Video", "Lower it when too slow", "bool", B01, "1",
-     "1 = drop to a lower internal resolution by itself when the game cannot hold full speed at 2 or 4"),
+     "1 = drop to a lower internal resolution by itself when the game cannot hold full speed above 1"),
     ("renderer", "Video", "Graphics API", "choice", ["auto", "vulkan", "gl"], "auto",
      "Graphics API that shows the picture: auto = Vulkan when it can do everything asked, else OpenGL; "
      "vulkan = Vulkan first (falls back to OpenGL); gl = OpenGL"),
-    ("gpu_gl", "Video", "Draw 2x / 4x on the graphics card (early prototype)", "bool", B01, "0",
-     "1 = at scale 2 or 4 the graphics card draws the picture instead of the processor (early prototype)"),
+    ("gpu_gl", "Video", "Draw above 1x on the graphics card (early prototype)", "bool", B01, "0",
+     "1 = at a scale above 1 the graphics card draws the picture instead of the processor (early prototype)"),
     ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth"], "nearest",
      "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended (F7)"),
     ("aspect", "Video", "Aspect ratio", "choice", ["4:3", "stretch"], "4:3",

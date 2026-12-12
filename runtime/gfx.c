@@ -21,7 +21,7 @@ static void soft_r_read(int x, int y, int w, int h, unsigned *dst) { (void)x; (v
 
 const GfxBackend gfx_soft_backend = {
     .name = "software", .hw = 0,
-    .init = soft_init, .present = soft_present, .grab = soft_grab,
+    .init = soft_init, .present = soft_present, .grab = soft_grab, .max_picture = plat_soft_max_picture,
     .r_init = soft_r_init, .r_submit = soft_r_submit, .r_mask = soft_r_mask,
     .r_dirty = soft_r_dirty, .r_flush = soft_r_flush, .r_read = soft_r_read
 };

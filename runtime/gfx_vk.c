@@ -91,7 +91,9 @@ static void free_picture(void) {
     if (pic_mem) vkFreeMemory(vkc.dev, pic_mem, NULL);
     pic_view = VK_NULL_HANDLE; pic = VK_NULL_HANDLE; pic_mem = VK_NULL_HANDLE; pic_w = pic_h = 0;
 }
-static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00RRGGBB is B8G8R8A8 in memory) and the buffer it is copied from */
+/* an image for the CPU picture (0x00RRGGBB is B8G8R8A8 in memory) and, with with_stage, the buffer it is copied from (a picture
+   the GPU renderer drew needs none: at 8x that buffer would be large for nothing) */
+static int make_picture(int w, int h, int with_stage) {
     vkDeviceWaitIdle(vkc.dev);
     free_picture();
     VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
@@ -105,7 +107,7 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
     if (t < 0) goto picture_failed;
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)t };
     if (vkAllocateMemory(vkc.dev, &ai, NULL, &pic_mem) != VK_SUCCESS || vkBindImageMemory(vkc.dev, pic, pic_mem, 0) != VK_SUCCESS) goto picture_failed;
-    if (!vk_make_buffer((size_t)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &stage, &stage_mem, &stage_map)) return 0;
+    if (with_stage && !vk_make_buffer((size_t)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &stage, &stage_mem, &stage_map)) return 0;
     pic_w = w; pic_h = h;
     if (fsr_ok) {
         VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = pic, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
@@ -124,7 +126,7 @@ picture_failed:
     free_picture();
     if (fsr_ok) {
         disable_fsr();
-        return make_picture(w, h);
+        return make_picture(w, h, with_stage);
     }
     return 0;
 }
@@ -487,6 +489,8 @@ static int setup(void) {
 }
 
 int gfx_vk_need_renderer;   /* set before init (renderer = auto with gpu_gl = 1): init says no when the GPU renderer cannot run here, so OpenGL gets its turn */
+static int vk_max_image;   /* maxImageDimension2D, read at init */
+static int vk_max_picture(void) { return vk_max_image; }
 static int vk_init(int w, int h, const char *title) {
     if (!plat_surface_open(PLAT_SURF_VK, w, h, title)) return 0;
     if (!setup()) { teardown(); plat_surface_close(); return 0; }
@@ -494,6 +498,8 @@ static int vk_init(int w, int h, const char *title) {
         fprintf(stderr, "[video] Vulkan can show the picture but cannot draw it on the graphics card here\n");
         teardown(); plat_surface_close(); return 0;
     }
+    { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr);
+      vk_max_image = pr.limits.maxImageDimension2D > 65536 ? 65536 : (int)pr.limits.maxImageDimension2D; }
     plat_surface_show();
     return 1;
 }
@@ -535,7 +541,7 @@ static void vk_present(const GfxFrame *f) {
         fprintf(stderr, "[video] Vulkan present mode: %s (vsync %s)\n", pmode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
                 pmode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo", f->vsync ? "on" : "off");
     }
-    if (f->fb_w != pic_w || f->fb_h != pic_h) { if (!make_picture(f->fb_w, f->fb_h)) { free_picture(); return; } }
+    if (f->fb_w != pic_w || f->fb_h != pic_h || (!f->on_gpu && !stage)) { if (!make_picture(f->fb_w, f->fb_h, !f->on_gpu)) { free_picture(); return; } }
     /* the picture is placed like the OpenGL one: its offset from the bottom is (ch - h) / 2, so from the top it is the rest */
     int w = f->w < (int)sext.width ? f->w : (int)sext.width, h = f->h < (int)sext.height ? f->h : (int)sext.height;
     int x0 = ((int)sext.width - w) / 2, y0 = (int)sext.height - h - ((int)sext.height - h) / 2;
@@ -657,7 +663,7 @@ static void vk_r_read(int x, int y, int w, int h, unsigned *dst) { gvk_read(x, y
 
 const GfxBackend gfx_vk_backend = {
     .name = "Vulkan", .hw = 1,
-    .init = vk_init, .present = vk_present, .grab = vk_grab,
+    .init = vk_init, .present = vk_present, .grab = vk_grab, .max_picture = vk_max_picture,
     .r_init = vk_r_init, .r_submit = vk_r_submit, .r_mask = vk_r_mask,
     .r_dirty = vk_r_dirty, .r_flush = vk_r_flush, .r_read = vk_r_read
 };

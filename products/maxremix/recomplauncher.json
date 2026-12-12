@@ -41,7 +41,9 @@
         { "label": "Game's option", "args": [] },
         { "label": "1x (original)", "args": ["--set", "scale=1"] },
         { "label": "2x", "args": ["--set", "scale=2"] },
-        { "label": "4x", "args": ["--set", "scale=4"] }
+        { "label": "4x", "args": ["--set", "scale=4"] },
+        { "label": "8x", "args": ["--set", "scale=8"] },
+        { "label": "Match the window", "args": ["--set", "scale=match"] }
       ]
     },
     {

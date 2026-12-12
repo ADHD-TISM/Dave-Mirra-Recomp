@@ -15,6 +15,7 @@
 static SDL_Window *win;
 static SDL_GLContext glc;
 static SDL_Renderer *ren;            /* only without OpenGL */
+static int soft_max;                 /* its texture size limit (plat_soft_max_picture), 0 = not known */
 static int is_vk;                    /* the window was made for Vulkan */
 static SDL_Texture *tex; static int tex_w, tex_h, tex_smooth;
 static SDL_GameController *pads[2];
@@ -73,8 +74,15 @@ int plat_surface_open(int kind, int w, int h, const char *title) {
     if (!win) { fprintf(stderr, "[video] cannot open a window: %s\n", SDL_GetError()); return 0; }
     ren = SDL_CreateRenderer(win, -1, 0);
     if (!ren) { fprintf(stderr, "[video] cannot draw in the window: %s\n", SDL_GetError()); plat_surface_close(); return 0; }
+    {   /* the picture is one streaming texture (plat_soft_present): no larger than the renderer allows */
+        SDL_RendererInfo ri;
+        soft_max = 0;
+        if (SDL_GetRendererInfo(ren, &ri) == 0)
+            soft_max = ri.max_texture_width && (!ri.max_texture_height || ri.max_texture_width < ri.max_texture_height) ? ri.max_texture_width : ri.max_texture_height;
+    }
     return 1;
 }
+int plat_soft_max_picture(void) { return soft_max; }
 void plat_surface_show(void) { if (win) SDL_ShowWindow(win); }
 void *plat_vk_loader(void) { return is_vk ? (void *)SDL_Vulkan_GetVkGetInstanceProcAddr() : NULL; }
 int plat_vk_extensions(const char **names, int max) {

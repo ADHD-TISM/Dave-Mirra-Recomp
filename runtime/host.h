@@ -51,6 +51,7 @@ void *plat_gl_proc(const char *name);                    /* OpenGL entry point b
 void plat_gl_vsync(int on);
 /* without OpenGL: draw the picture (0x00RRGGBB) as a w x h rectangle centred in the cw x ch window */
 void plat_soft_present(const uint32_t *fb, int fb_w, int fb_h, int cw, int ch, int w, int h, int smooth);
+int plat_soft_max_picture(void);   /* the widest picture plat_soft_present can take (its texture limit); 0 = no limit known */
 void plat_pump(void);               /* handle window events; may call host_hotkey / host_quit */
 /* The mouse over the window: buttons held (bit 0 left, 1 right, 2 middle, 3 and 4 the side buttons) and wheel notches
    since the last call (+ is away from the player). Both zero without focus. */

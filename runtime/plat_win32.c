@@ -470,6 +470,7 @@ void plat_client_size(int *w, int *h) { RECT cr; GetClientRect(wnd, &cr); *w = c
 void plat_swap(void) { SwapBuffers(dc); }
 void *plat_gl_proc(const char *name) { return (void *)wglGetProcAddress(name); }
 /* without OpenGL, GDI stretches the picture */
+int plat_soft_max_picture(void) { return 0; }   /* StretchDIBits takes a bitmap of any size */
 void plat_soft_present(const uint32_t *fb, int fb_w, int fb_h, int cw, int ch, int w, int h, int smooth) {
     BITMAPINFO bi = { 0 };
     bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = fb_w; bi.bmiHeader.biHeight = -fb_h;

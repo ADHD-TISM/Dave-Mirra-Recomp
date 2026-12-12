@@ -164,7 +164,12 @@ static char *trim(char *s) {
 }
 /* one "name = value" setting; returns 0 when the name or value is not understood */
 int host_set_option(const char *name, const char *val) {
-    if (!_stricmp(name, "scale")) { int v = atoi(val); if (v != 1 && v != 2 && v != 4) return 0; g_gpu_scale = v; return 1; }
+    if (!_stricmp(name, "scale")) {   /* match: the largest of 1, 2, 4 and 8 that the window's picture height holds */
+        if (!_stricmp(val, "match")) { g_gpu_scale = 0; return 1; }
+        int v = atoi(val);   /* atoi, as before: a number followed by other text still counts */
+        if (v != 1 && v != 2 && v != 4 && v != 8) return 0;
+        g_gpu_scale = v; return 1;
+    }
     if (!_stricmp(name, "renderer")) { if (!_stricmp(val, "gl")) g_renderer = 0; else if (!_stricmp(val, "vulkan")) g_renderer = 1; else if (!_stricmp(val, "auto")) g_renderer = 2; else return 0; return 1; }
     if (!_stricmp(name, "gpu_gl")) { g_gpu_gl = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "scale_auto")) { g_scale_auto = atoi(val) != 0; return 1; }
@@ -303,7 +308,7 @@ static int config_clamp(const char *name, const char *val, char *out, size_t n) 
     }
     if (!_stricmp(name, "scale")) {
         if (e == val || *e) return 0;
-        snprintf(out, n, "%d", v < 2 ? 1 : v < 3 ? 2 : 4); return 1;
+        snprintf(out, n, "%d", v < 2 ? 1 : v < 3 ? 2 : v < 6 ? 4 : 8); return 1;
     }
     if (!_stricmp(name, "window_size") || !_stricmp(name, "fullscreen_size")) {
         int a, b; char tail;
@@ -321,9 +326,10 @@ static void config_write_default(const char *path) {
                "# Layout version of this file: the game updates it, leave it as it is\n"
                "config_version = %d\n\n", CONFIG_VERSION);
     fprintf(f,
-               "# Internal 3D resolution: 1 = original, 2 or 4 = sharper (F6 cycles while playing)\n"
+               "# Internal 3D resolution: 1 = original, 2, 4 or 8 = sharper, match = the largest that fits the window\n"
+               "# (F6 cycles while playing). The processor draws it: 8 is 64 times the work of 1\n"
                "scale = 1\n"
-               "# 1 = drop to a lower scale by itself when the game cannot hold full speed at 2 or 4\n"
+               "# 1 = drop to a lower scale by itself when the game cannot hold full speed above 1\n"
                "scale_auto = 1\n"
                "# Graphics API that shows the picture: gl = OpenGL, vulkan = Vulkan first (falls back to OpenGL),\n"
                "# auto = Vulkan when it can do everything asked (with gpu_gl = 1 that includes drawing on the graphics card), else OpenGL\n"
@@ -635,17 +641,62 @@ void host_audio_push(const s16 *lr, int frames) {
 
 /* ------------------------------------------------------------ video --- */
 static void set_fullscreen(int on) { plat_set_fullscreen(on, fs_w, fs_h); g_fullscreen = on; }
+static void show_settings(void);
+static int title_scale;   /* the scale the window title shows (show_settings) */
+static int gfx_max_picture = 16384;   /* the widest picture the display backend can show; host_init asks it (max_picture) */
+/* scale = match: the largest of 1x, 2x, 4x and 8x whose 240 lines fit the picture's height in the window, and no larger
+   than the display backend can show (gfx_max_picture: a 1024-pixel-wide console picture at that scale) */
+static int match_for(int h) {
+    int m = 1;
+    while (m < 8 && 240 * m * 2 <= h && 1024 * m * 2 <= gfx_max_picture) m *= 2;
+    return m;
+}
+/* apply g_gpu_scale now, with match worked out from the window as it is (also while the menu holds the game), and capped
+   at what the display backend can show */
+/* the height match goes by: a 4:3 picture's in the window, whatever the aspect and widescreen settings, so it does not
+   flip between 2D screens and wide 3D ones */
+static int match_height(int cw, int ch) { int h = (int)(cw * 3.0 / 4.0); return h < ch ? h : ch; }
+static unsigned scale_gen;   /* counts scale changes, for scale_auto's count of late frames */
+static void scale_resolve(void) {
+    int s = g_gpu_scale;
+    if (!s) {   /* the window as it is now, not as the last frame saw it (the menu may hold the game while it is resized) */
+        int cw = 0, ch = 0; plat_client_size(&cw, &ch);
+        int h = match_height(cw, ch);
+        g_gpu_match = match_for(h > 0 ? h : win_h);
+    }
+    else if (1024 * s > gfx_max_picture) {
+        while (s > 1 && 1024 * s > gfx_max_picture) s /= 2;
+        fprintf(stderr, "[scale] the display cannot show a picture %d pixels wide; internal resolution %dx instead of %dx\n",
+                1024 * g_gpu_scale, s, g_gpu_scale);
+        g_gpu_scale = s;
+    }
+}
+static void scale_apply(void) { scale_resolve(); gpu_set_scale(); show_settings(); scale_gen++; }
+/* the scale setting after s one step forward (dir 1) or back (-1) in 1, 2, 4, 8, match, past fixed scales wider than the
+   display backend can show */
+static int scale_step(int s, int dir) {
+    static const int order[5] = { 1, 2, 4, 8, 0 };
+    int at = 0;
+    while (at < 4 && order[at] != s) at++;
+    for (int k = 0; k < 5; k++) {
+        at = (at + dir + 5) % 5;
+        if (order[at] <= 1 || 1024 * order[at] <= gfx_max_picture) break;
+    }
+    return order[at];
+}
 static void show_settings(void) {
     char t[160];
-    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution, %s, %s%s",
-             g_gpu_scale, g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
+    int now = gpu_scale_now(), want = g_gpu_scale ? g_gpu_scale : g_gpu_match;   /* they differ when the picture could not be allocated */
+    title_scale = now ? now : want;
+    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution%s, %s, %s%s",
+             title_scale, g_gpu_scale ? "" : " (match)", g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
 }
 void host_hotkey(int which) {
     switch (which) {
     case HOT_FULLSCREEN: set_fullscreen(!g_fullscreen); return;
-    case HOT_SCALE: g_gpu_scale = g_gpu_scale == 1 ? 2 : g_gpu_scale == 2 ? 4 : 1; gpu_set_scale(); break;
+    case HOT_SCALE: g_gpu_scale = scale_step(g_gpu_scale, 1); scale_apply(); break;   /* 1, 2, 4, 8, match */
     case HOT_FILTER: g_filter = !g_filter; break;
     case HOT_ASPECT: g_aspect = !g_aspect; break;
     case HOT_WIDE: ws_ratio = ws_ratio == 0 ? 16.0 / 9 : ws_ratio < 2 ? 21.0 / 9 : ws_ratio < 3 ? 32.0 / 9 : 0; break;   /* off, 16:9, 21:9, 32:9 */
@@ -684,8 +735,8 @@ void host_crash_report(FILE *o) {
     fprintf(o, "game time: %u s (%u frames)\n", run_frames / 60, run_frames);
     fprintf(o, "guest: ra=%08x sp=%08x sr=%08x istat=%03x imask=%03x\n", cpu.r[31], cpu.r[29], cpu.sr, i_stat, i_mask);
     fprintf(o, "guest return addresses on the stack:"); print_stack(o, 0x80200000u, 24); fprintf(o, "\n");
-    fprintf(o, "display: renderer=%s gpu_gl=%d scale=%d widescreen=%.3f upscale=%d fullscreen=%d vsync=%d\n",
-            rname[g_renderer >= 0 && g_renderer <= 2 ? g_renderer : 2], g_gpu_gl, g_gpu_scale, ws_ratio, g_upscale, g_fullscreen, g_vsync);
+    fprintf(o, "display: renderer=%s gpu_gl=%d scale=%d (0 = match; in use %d) widescreen=%.3f upscale=%d fullscreen=%d vsync=%d\n",
+            rname[g_renderer >= 0 && g_renderer <= 2 ? g_renderer : 2], g_gpu_gl, g_gpu_scale, gpu_scale_now(), ws_ratio, g_upscale, g_fullscreen, g_vsync);
 }
 void host_quit(void) {
     /* where the game stood when it was closed: after a freeze this is the trace that is left (the game's messages go to a
@@ -699,6 +750,14 @@ void host_quit(void) {
     g_rumble = 0; host_pad_rumble(0, 0, 0); host_pad_rumble(1, 0, 0); plat_exit(0);
 }
 
+/* fb holds at least n pixels (8x is 128 MB at its largest, so it grows only when asked); its old contents are not kept */
+static size_t fb_cap;
+static void fb_room(size_t n) {   /* a failure ends the game, as the fixed 32 MB picture before 8x did */
+    if (n <= fb_cap) return;
+    free(fb); fb = calloc(n, 4);
+    if (!fb) host_fatal("Not enough memory for a %zu-pixel picture.", n);
+    fb_cap = n;
+}
 void host_init(void) {
     plat_init();
     setvbuf(stdout, NULL, _IONBF, 0);   /* the game's own text (BIOS putchar, puts) must be in a log file even when the game is killed */
@@ -709,7 +768,7 @@ void host_init(void) {
     pads_need_focus = getenv("RECOMPLAUNCHER_MODE") != NULL;
     log_input = getenv("DM_LOG_INPUT") != NULL;
     last_frame = plat_now_ms();
-    fb = calloc((size_t)1024 * 4 * 512 * 4, 4);   /* room for the largest internal resolution */
+    fb_room((size_t)1024 * 512);   /* the console picture; present makes room for a larger internal resolution */
     /* the graphics backend is chosen once, here. renderer = gl: OpenGL, else the software stretch. renderer = vulkan: Vulkan
        first, whatever it can do there (without its GPU renderer the CPU draws the picture). renderer = auto: Vulkan when it can
        do all that is asked, which with gpu_gl = 1 includes the GPU renderer, and when its device is not one that draws on the CPU;
@@ -726,8 +785,10 @@ void host_init(void) {
         fprintf(stderr, "[video] renderer = %s: %s cannot be used here; trying %s\n", rname[g_renderer], order[i]->name, order[i + 1]->name);
     }
     fprintf(stderr, "[video] renderer = %s: using %s\n", rname[g_renderer], gfx->name);
-    show_settings();
+    { int m = gfx->max_picture ? gfx->max_picture() : 0; if (m > 0 && m < gfx_max_picture) gfx_max_picture = m; }
     if (g_fullscreen || plat_wants_fullscreen()) set_fullscreen(1);
+    scale_resolve();   /* after fullscreen, which match goes by; gpu_init applies it */
+    show_settings();
     plat_audio_init();
     { void ach_init(void); ach_init(); }   /* Recomp Achievements (achievements.c): does nothing without RecompLauncher */
 }
@@ -735,6 +796,17 @@ void host_init(void) {
 extern int g_shot_every;
 static int want_grab;               /* --shot-window: the next frame shown is also copied out of the window */
 
+/* the size of the picture inside a cw x ch window: the whole window when stretched, else the largest fit of the shape
+   (wide: the widescreen shape, else 4:3) */
+static void picture_size(int cw, int ch, int wide, int *w, int *h) {
+    *w = cw; *h = ch;
+    if (!g_aspect) {
+        double ar = wide ? ws_ratio : 4.0 / 3.0;
+        *h = (int)(cw / ar);
+        if (*h > ch) { *h = ch; *w = (int)(ch * ar); }
+        if (g_integer_scale && *h >= 240) { *h -= *h % 240; *w = (int)(*h * ar); }
+    }
+}
 static void present(void) {
     DisplayArea d; gpu_display_area(&d);
     int fb_on_gpu = 0, gpu_box[4] = { 0, 0, 0, 0 };   /* fb_on_gpu: the picture is on the graphics card (gpu_gl), in this console-pixel box */
@@ -745,10 +817,10 @@ static void present(void) {
     else if (gls) {
         fb_w = d.w * gls; fb_h = d.h * gls; fb_on_gpu = 1;
         gpu_box[0] = d.x; gpu_box[1] = d.y; gpu_box[2] = d.w; gpu_box[3] = d.h;
-        if (g_shot_every || menu_capture) gfx->r_read(d.x, d.y, d.w, d.h, fb);   /* screenshots are saved from fb; the menu darkens it */
+        if (g_shot_every || menu_capture) { fb_room((size_t)fb_w * fb_h); gfx->r_read(d.x, d.y, d.w, d.h, fb); }   /* fb is only read then */   /* screenshots are saved from fb; the menu darkens it */
     }
     else if (!d.depth24 && hv) {
-        fb_w = d.w * hs; fb_h = d.h * hs;
+        fb_w = d.w * hs; fb_h = d.h * hs; fb_room((size_t)fb_w * fb_h);
         int x0 = (d.x * hs) & (1024 * hs - 1), wraps = x0 + fb_w > 1024 * hs;
         for (int y = 0; y < fb_h; y++) {
             const u16 *row = hv + (size_t)((d.y * hs + y) & (512 * hs - 1)) * (size_t)(1024 * hs);
@@ -787,13 +859,7 @@ static void present(void) {
         }
     }
     int cw, ch; plat_client_size(&cw, &ch);
-    int w = cw, h = ch;
-    if (!g_aspect) {
-        double ar = ws_on ? ws_ratio : 4.0 / 3.0;
-        h = (int)(cw / ar);
-        if (h > ch) { h = ch; w = (int)(ch * ar); }
-        if (g_integer_scale && h >= 240) { h -= h % 240; w = (int)(h * ar); }
-    }
+    int w, h; picture_size(cw, ch, ws_on, &w, &h);
     if (cw <= 0 || ch <= 0) return;
     GfxFrame f;
     f.fb = fb; f.fb_w = fb_w; f.fb_h = fb_h;
@@ -802,6 +868,10 @@ static void present(void) {
     f.filter = g_filter; f.upscale = g_upscale; f.fsr_sharp = g_fsr_sharp;
     f.grab = want_grab; f.vsync = g_vsync;
     gfx->present(&f);
+    /* scale = match follows the window from the next frame: changed only after this frame is shown, since the new scale
+       replaces the picture this frame was made from (the GPU renderer's target, fb) */
+    if (!g_gpu_scale && match_for(match_height(cw, ch)) != g_gpu_match) scale_apply();
+    else if (gpu_scale_now() != title_scale) show_settings();   /* the title was made before gpu_init, or an allocation failed */
 }
 
 /* ---- debug: uncompressed PNG screenshots -------------------------------- */
@@ -819,14 +889,14 @@ static void png_chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u8 cb[4] = { (u8)(c >> 24), (u8)(c >> 16), (u8)(c >> 8), (u8)c }; fwrite(cb, 1, 4, f);
 }
 static void save_png(const char *path) {
-    int w = fb_w, h = fb_h;
+    int w = fb_w, h = fb_h, grabbed = 0;
     const u32 *src = fb;
     if (g_shot_window && gfx->hw) {   /* what is actually put in the window, not the internal picture */
         int gw, gh; const u32 *gp;
         want_grab = 1; present(); want_grab = 0;
-        if ((gp = gfx->grab(&gw, &gh)) != NULL) { src = gp; w = gw; h = gh; }
+        if ((gp = gfx->grab(&gw, &gh)) != NULL) { src = gp; w = gw; h = gh; grabbed = 1; }
     }
-    if (src == fb) { w = fb_w; h = fb_h; }
+    if (!grabbed) { src = fb; w = fb_w; h = fb_h; }   /* read now: the present above may have moved fb (fb_room) */
     u32 raw = (u32)(w * 3 + 1) * h;
     u8 *z = malloc(raw + (raw / 65535 + 1) * 5 + 16), *o = z;
     u8 *img = malloc(raw), *q = img;
@@ -999,10 +1069,14 @@ void host_frame(void) {
 #endif
     }
     static int skip;
-    if (!turbo || (++skip & 7) == 0) present();
-    if (g_shot_every && frame_no % (unsigned)g_shot_every == 0) {
+    int shot = g_shot_every && frame_no % (unsigned)g_shot_every == 0;
+    /* a shot frame is always presented, once: fb then holds this frame even in fast-forward (a second present could
+       follow a match step to a new scale and show the picture rebuilt from the console's) */
+    int due = !turbo || (++skip & 7) == 0;   /* fast-forward shows every 8th frame */
+    if (shot || due) present();
+    if (shot) {
         char name[64]; snprintf(name, sizeof name, "shot_%05u.png", frame_no);
-        present(); save_png(name);   /* present first: fb holds this frame even in fast-forward */
+        save_png(name);
     }
     plat_pump();
     poll_input();
@@ -1021,15 +1095,18 @@ void host_frame(void) {
         now = plat_now_ms();
         double el = now - last_frame;
         if (first) {   /* no time left over: this frame ran late. Half of 120 frames late at scale 2 or 4 means the CPU is too slow for it. */
-            static int late, seen, last_scale;
-            if (g_gpu_scale != last_scale) { last_scale = g_gpu_scale; late = seen = 0; }   /* F6 or an earlier drop: count afresh */
+            static int late, seen; static unsigned last_gen = ~0u;
+            int sc = gpu_scale_now();   /* in use, also with scale = match */
+            /* any scale change (F6, the menu and its Undo, a window resize with match, an earlier drop): count afresh */
+            if (scale_gen != last_gen) { last_gen = scale_gen; late = seen = 0; sc = 1; }   /* this frame was drawn at the old scale: not counted */
             if (g_vsync) late = 0;   /* late frames counted before vsync was turned on do not count either */
             /* with vsync the present may wait for the monitor, and a screen slower than 59.94 Hz then makes every frame
                late though the CPU keeps up: scale_auto does not count frames as late while vsync is on */
-            if (g_gpu_scale > 1 && !g_vsync && el > target + target / 8) late++;
-            if (g_gpu_scale > 1 && ++seen == 120) {
-                if (g_scale_auto && g_gpu_scale > 1 && late >= 60) {
-                    g_gpu_scale = g_gpu_scale == 4 ? 2 : 1; gpu_set_scale(); show_settings();
+            if (sc > 1 && !g_vsync && el > target + target / 8) late++;
+            if (sc > 1 && ++seen == 120) {
+                if (g_scale_auto && late >= 60) {   /* a step down; with match, from here on a fixed scale */
+                    g_gpu_scale = sc / 2; scale_apply();
+                    last_gen = scale_gen;   /* the next frame is drawn at the new scale already: it counts */
                     fprintf(stderr, "[scale] could not hold full speed; internal resolution lowered to %dx (scale_auto = 0 turns this off)\n", g_gpu_scale);
                 }
                 late = seen = 0;
