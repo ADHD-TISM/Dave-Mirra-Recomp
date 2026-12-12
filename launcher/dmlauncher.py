@@ -1821,8 +1821,9 @@ SETTINGS = [
      "vulkan = Vulkan first (falls back to OpenGL); gl = OpenGL"),
     ("gpu_gl", "Video", "Draw above 1x on the graphics card (early prototype)", "bool", B01, "0",
      "1 = at a scale above 1 the graphics card draws the picture instead of the processor (early prototype)"),
-    ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth"], "nearest",
-     "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended (F7)"),
+    ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth", "sharp-bilinear"], "nearest",
+     "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended, "
+     "sharp-bilinear = sharp pixels of even size, blended only at their edges (F7)"),
     ("aspect", "Video", "Aspect ratio", "choice", ["4:3", "stretch"], "4:3",
      "4:3 = console shape with black bars, stretch = fill the window (F8)"),
     ("integer_scale", "Video", "Whole-number scaling only", "bool", B01, "0",

@@ -141,7 +141,7 @@ static const char *menu_value(int item, int ini) {
     case MI_SCALE:   /* short: the label is long */
         if (!g_gpu_scale) return "match";   /* the scale it gives is in the window title */
         return g_gpu_scale == 1 ? (ini ? "1" : "1x") : g_gpu_scale == 2 ? (ini ? "2" : "2x") : g_gpu_scale == 4 ? (ini ? "4" : "4x") : (ini ? "8" : "8x");
-    case MI_FILTER: return g_filter ? "smooth" : ini ? "nearest" : "sharp";
+    case MI_FILTER: return g_filter == 2 ? (ini ? "sharp-bilinear" : "sharp-bl")   /* short: "Picture filter" leaves 9 letters */ : g_filter ? "smooth" : ini ? "nearest" : "sharp";
     case MI_ASPECT: return g_aspect ? "stretch" : "4:3";
     case MI_FSR: return g_upscale ? (ini ? "fsr" : "on") : "off";
     case MI_WIDE: { int i = menu_wide_at(); return i < 0 ? "custom" : menu_wide[i].name; }
@@ -223,7 +223,7 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
     case MI_SCALE: {
         g_gpu_scale = scale_step(g_gpu_scale, dir); scale_apply(); break;
     }
-    case MI_FILTER: g_filter = !g_filter; break;
+    case MI_FILTER: g_filter = (g_filter + dir + 3) % 3; break;   /* nearest, smooth, sharp bilinear */
     case MI_ASPECT: g_aspect = !g_aspect; break;
     case MI_FSR: g_upscale = !g_upscale; break;
     case MI_WIDE: {

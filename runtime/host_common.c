@@ -78,7 +78,7 @@ static int key(int k) { return k && !test_nopad && plat_key(k); }
 /* Settings come from dmrecomp.ini in the working directory (written with the
    defaults on first run), then from the command line. The defaults reproduce
    the console picture; F6/F7/F8/F11 change the display while playing. */
-int g_fullscreen, g_integer_scale, g_filter, g_aspect;   /* filter: 0 nearest, 1 smooth; aspect: 0 = 4:3, 1 = stretch */
+int g_fullscreen, g_integer_scale, g_filter, g_aspect;   /* filter: 0 nearest, 1 smooth, 2 sharp bilinear; aspect: 0 = 4:3, 1 = stretch */
 int g_scale_auto = 1;   /* step the internal resolution down when the machine cannot keep up */
 int g_renderer = 2;                                       /* 0 = gl, 1 = vulkan, 2 = auto (default): see host_init; a backend that cannot start falls back */
 int g_upscale, g_fsr_sharp = 80;                          /* upscale: 0 = plain, 1 = FSR 1; sharpness 0..100 */
@@ -173,7 +173,7 @@ int host_set_option(const char *name, const char *val) {
     if (!_stricmp(name, "renderer")) { if (!_stricmp(val, "gl")) g_renderer = 0; else if (!_stricmp(val, "vulkan")) g_renderer = 1; else if (!_stricmp(val, "auto")) g_renderer = 2; else return 0; return 1; }
     if (!_stricmp(name, "gpu_gl")) { g_gpu_gl = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "scale_auto")) { g_scale_auto = atoi(val) != 0; return 1; }
-    if (!_stricmp(name, "filter")) { if (!_stricmp(val, "nearest")) g_filter = 0; else if (!_stricmp(val, "smooth")) g_filter = 1; else return 0; return 1; }
+    if (!_stricmp(name, "filter")) { if (!_stricmp(val, "nearest")) g_filter = 0; else if (!_stricmp(val, "smooth")) g_filter = 1; else if (!_stricmp(val, "sharp-bilinear")) g_filter = 2; else return 0; return 1; }
     if (!_stricmp(name, "aspect")) { if (!_stricmp(val, "4:3")) g_aspect = 0; else if (!_stricmp(val, "stretch")) g_aspect = 1; else return 0; return 1; }
     if (!_stricmp(name, "window_size") || !_stricmp(name, "fullscreen_size")) {
         int fs = !_stricmp(name, "fullscreen_size"), a = 0, b = 0;
@@ -336,7 +336,8 @@ static void config_write_default(const char *path) {
                "renderer = auto\n"
                "# 1 = at scale 2 or 4, draw the picture on the graphics card instead of the processor (early prototype)\n"
                "gpu_gl = 0\n"
-               "# How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended (F7)\n"
+               "# How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended,\n"
+               "# sharp-bilinear = sharp pixels with even sizes, blended only at their edges (F7)\n"
                "filter = nearest\n"
                "# 4:3 = console shape with black bars, stretch = fill the window (F8)\n"
                "aspect = 4:3\n"
@@ -689,7 +690,7 @@ static void show_settings(void) {
     int now = gpu_scale_now(), want = g_gpu_scale ? g_gpu_scale : g_gpu_match;   /* they differ when the picture could not be allocated */
     title_scale = now ? now : want;
     snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution%s, %s, %s%s",
-             title_scale, g_gpu_scale ? "" : " (match)", g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
+             title_scale, g_gpu_scale ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
 }
@@ -697,7 +698,7 @@ void host_hotkey(int which) {
     switch (which) {
     case HOT_FULLSCREEN: set_fullscreen(!g_fullscreen); return;
     case HOT_SCALE: g_gpu_scale = scale_step(g_gpu_scale, 1); scale_apply(); break;   /* 1, 2, 4, 8, match */
-    case HOT_FILTER: g_filter = !g_filter; break;
+    case HOT_FILTER: g_filter = (g_filter + 1) % 3; break;   /* nearest, smooth, sharp bilinear */
     case HOT_ASPECT: g_aspect = !g_aspect; break;
     case HOT_WIDE: ws_ratio = ws_ratio == 0 ? 16.0 / 9 : ws_ratio < 2 ? 21.0 / 9 : ws_ratio < 3 ? 32.0 / 9 : 0; break;   /* off, 16:9, 21:9, 32:9 */
     case HOT_FSR: g_upscale = !g_upscale; break;

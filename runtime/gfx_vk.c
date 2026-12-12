@@ -164,6 +164,31 @@ static int make_fsr_target(int w, int h) {   /* what EASU draws, at the size the
     return 1;
 }
 
+/* sharp bilinear: the picture enlarged a whole number of times with the nearest filter, blitted from here with the linear one */
+static VkImage mid; static VkDeviceMemory mid_mem; static int mid_w, mid_h, mid_fail_w, mid_fail_h;   /* mid_fail_*: the size that could not be made */
+static void free_mid(void) {
+    if (mid) vkDestroyImage(vkc.dev, mid, NULL);
+    if (mid_mem) vkFreeMemory(vkc.dev, mid_mem, NULL);
+    mid = VK_NULL_HANDLE; mid_mem = VK_NULL_HANDLE; mid_w = mid_h = 0;
+}
+static int make_mid(int w, int h) {
+    vkDeviceWaitIdle(vkc.dev);
+    free_mid();
+    VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
+        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+    if (vkCreateImage(vkc.dev, &ii, NULL, &mid) != VK_SUCCESS) { mid = VK_NULL_HANDLE; return 0; }
+    VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, mid, &mr);
+    int t = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (t < 0) t = vk_find_mem(mr.memoryTypeBits, 0);
+    if (t < 0) { free_mid(); return 0; }
+    VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)t };
+    if (vkAllocateMemory(vkc.dev, &ai, NULL, &mid_mem) != VK_SUCCESS) { mid_mem = VK_NULL_HANDLE; free_mid(); return 0; }
+    if (vkBindImageMemory(vkc.dev, mid, mid_mem, 0) != VK_SUCCESS) { free_mid(); return 0; }
+    mid_w = w; mid_h = h;
+    return 1;
+}
+
 static void destroy_swapchain_views(void) {
     for (uint32_t i = 0; i < MAX_IMAGES; i++) {
         if (sfb[i]) { vkDestroyFramebuffer(vkc.dev, sfb[i], NULL); sfb[i] = VK_NULL_HANDLE; }
@@ -242,7 +267,7 @@ static int make_swapchain(int cw, int ch) {
 
 static void teardown(void) {
     if (vkc.dev) gvk_shutdown();
-    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
+    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); free_mid(); mid_fail_w = mid_fail_h = 0; vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
     if (vkc.dev) {
         if (pipe_easu) vkDestroyPipeline(vkc.dev, pipe_easu, NULL);
         if (pipe_rcas) vkDestroyPipeline(vkc.dev, pipe_rcas, NULL);
@@ -552,8 +577,16 @@ static void vk_present(const GfxFrame *f) {
         disable_fsr();
         fsr = 0;
     }
+    int kx = w >= pic_w ? w / pic_w : 1, ky = h >= pic_h ? h / pic_h : 1;   /* sharp bilinear: how many whole times the picture fits */
+    int sbl = !fsr && f->filter == 2 && blit_linear && (kx > 1 || ky > 1)
+        && !(pic_w * kx == mid_fail_w && pic_h * ky == mid_fail_h);   /* a size that failed is not tried every frame */
+    if (sbl && (mid_w != pic_w * kx || mid_h != pic_h * ky) && !make_mid(pic_w * kx, pic_h * ky)) {
+        fprintf(stderr, "[video] Vulkan: no room for the %dx%d sharp bilinear image; using smooth\n", pic_w * kx, pic_h * ky);
+        mid_fail_w = pic_w * kx; mid_fail_h = pic_h * ky; sbl = 0;
+    }
     if (f->on_gpu) gvk_flush();   /* the renderer's queued drawing goes to the queue before this frame's commands */
     vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, UINT64_MAX);
+    if (!sbl && mid) free_mid();   /* the last frame that used it is done (one command buffer, its fence waited on) */
     if (!f->on_gpu) memcpy(stage_map, f->fb, (size_t)f->fb_w * f->fb_h * 4);
     uint32_t idx = 0;
     VkResult r = vkAcquireNextImageKHR(vkc.dev, swap, UINT64_MAX, acq, VK_NULL_HANDLE, &idx);
@@ -609,9 +642,18 @@ static void vk_present(const GfxFrame *f) {
         vkCmdClearColorImage(cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
         VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT };
         vkCmdPipelineBarrier(cb, XFER, XFER, 0, 1, &mb, 0, NULL, 0, NULL);
-        VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { pic_w, pic_h, 1 } },
+        VkImage src = pic; int sw = pic_w, sh = pic_h;
+        if (sbl) {   /* sharp bilinear: first the whole-number enlargement with the nearest filter, into mid */
+            barrier(mid, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, XFER, XFER);
+            VkImageBlit up = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { pic_w, pic_h, 1 } },
+                               .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { mid_w, mid_h, 1 } } };
+            vkCmdBlitImage(cb, pic, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &up, VK_FILTER_NEAREST);
+            barrier(mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
+            src = mid; sw = mid_w; sh = mid_h;
+        }
+        VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { sw, sh, 1 } },
                            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { x0, y0, 0 }, { x0 + w, y0 + h, 1 } } };
-        vkCmdBlitImage(cb, pic, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, f->filter && blit_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, f->filter && blit_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
         barrier(si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
     }
     /* here the swapchain image is in TRANSFER_SRC either way */

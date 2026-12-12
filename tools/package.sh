@@ -52,8 +52,9 @@ Keyboard: arrows = d-pad, Z = Cross, X = Circle, A = Square, S = Triangle,
 Q/W = L1/R1, 1/3 = L2/R2, Enter = Start, Backspace = Select, Tab = fast-forward.
 Xbox-style gamepads work, with rumble; a second one is player 2.
 
-While playing: F6 = internal resolution (original / 2x / 4x / 8x / match), F7 = sharp or
-smooth, F8 = 4:3 or stretched, F11 or Alt+Enter = fullscreen.
+While playing: F6 = internal resolution (original / 2x / 4x / 8x / match),
+F7 = sharp, smooth or sharp bilinear, F8 = 4:3 or stretched,
+F11 or Alt+Enter = fullscreen.
 
 The first run writes dmrecomp.ini (settings, key and button layout) and
 memcard1.mcd / memcard2.mcd (your saves) in this folder.

@@ -211,6 +211,35 @@ static int fsr_present(const GfxFrame *f) {
     glBindTexture(GL_TEXTURE_2D, gl_tex);
     return 1;
 }
+/* Sharp bilinear: the picture as if first enlarged k times with the nearest filter (k the whole number of times it fits, per
+   axis), then smoothly to the window. Pixels stay sharp and all the same size; only the last step blends, at their edges.
+   The shader samples the source once with the linear filter at the point that gives that result. +0.5 keeps the
+   divisions away from whole numbers, where a GPU's rounding could pick the wrong pixel. */
+static const char *const sbl_src =
+"#version 330 core\n"
+"in vec2 uv; uniform sampler2D tex; uniform vec2 inSize; uniform vec2 k; out vec4 fragColor;\n"
+"void main() {\n"
+"  vec2 p = uv * inSize * k - 0.5;\n"
+"  vec2 i = floor(p), f = p - i;\n"
+"  vec2 s0 = floor((i + 0.5) / k), s1 = floor((i + 1.5) / k);\n"
+"  fragColor = texture(tex, (s0 + 0.5 + (s1 - s0) * f) / inSize);\n"
+"}\n";
+static GLuint sbl_prog; static int sbl_state;   /* 0 untried, 1 ready, -1 unavailable */
+static int sbl_use(int fb_w, int fb_h, int w, int h) {   /* 1: the program is bound with its uniforms; 0: draw plain smooth */
+    if (sbl_state == 0) {
+        sbl_state = -1;
+        if (LOADGL(p_UseProgram, "glUseProgram") && LOADGL(p_GetUniformLocation, "glGetUniformLocation") && LOADGL(p_Uniform1i, "glUniform1i")
+            && LOADGL(p_Uniform2f, "glUniform2f") && (sbl_prog = gls_program(gls_vs_plain, sbl_src, "sharp bilinear"))) sbl_state = 1;
+        else fprintf(stderr, "[video] sharp bilinear is not available on this graphics driver; using smooth\n");
+    }
+    if (sbl_state < 0) return 0;
+    int kx = fb_w > 0 && w >= fb_w ? w / fb_w : 1, ky = fb_h > 0 && h >= fb_h ? h / fb_h : 1;
+    p_UseProgram(sbl_prog);
+    p_Uniform1i(p_GetUniformLocation(sbl_prog, "tex"), 0);
+    p_Uniform2f(p_GetUniformLocation(sbl_prog, "inSize"), (float)fb_w, (float)fb_h);
+    p_Uniform2f(p_GetUniformLocation(sbl_prog, "k"), (float)kx, (float)ky);
+    return 1;
+}
 static void gl_setup(void) {
     glGenTextures(1, &gl_tex); glBindTexture(GL_TEXTURE_2D, gl_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);   /* clamp to edge */
@@ -247,7 +276,7 @@ static void gl_present(const GfxFrame *f) {
     int flt = f->filter ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, flt); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flt);
     float qx = (float)w / (float)cw, qy = (float)h / (float)ch;
-    gls_use(gls_plain_program());
+    if (f->filter != 2 || !sbl_use(fb_w, fb_h, w, h)) gls_use(gls_plain_program());
     gls_quad(-qx, qy, qx, -qy, 0, 0, 1, 1);
     grab_and_swap(cw, ch, f->grab);
 }

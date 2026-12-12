@@ -64,7 +64,8 @@
       "choices": [
         { "label": "Game's option", "args": [] },
         { "label": "Sharp pixels", "args": ["--set", "filter=nearest"] },
-        { "label": "Smooth", "args": ["--set", "filter=smooth"] }
+        { "label": "Smooth", "args": ["--set", "filter=smooth"] },
+        { "label": "Sharp bilinear", "args": ["--set", "filter=sharp-bilinear"] }
       ]
     },
     {
