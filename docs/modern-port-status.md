@@ -1,7 +1,15 @@
 # Modern port status
 
 Where dmrecomp stands against `docs/modern-port-checklist.md`.
-Section numbers match the checklist. Status as of main `ad36e7f` (2026-12-03, after v1.2.8), taken from the README and project notes.
+Section numbers match the checklist. Status as of main `1eedb20` (2026-12-12, tag v1.2.13), taken from the README, project notes and commits.
+
+Shipped since the last refresh (`ad36e7f`, v1.2.8):
+
+- v1.2.9: Maximum Remix split into its own RecompLauncher entry and repo.
+- v1.2.10 (tagged, never published): drawing on worker threads at every scale (2feb49f); one-folder zips and tar.xz; setup step with wrong-input for a bad disc and a `prepare.done` marker.
+- v1.2.11: recompiler rebuilds only changed code and finds all missing functions in one run; MIPS speed-up.
+- v1.2.12: the Windows zip has no PyInstaller program; the signed Python runs the launcher (VirusTotal scan 2026-12-11: zip 0 of 64, every inner file clean).
+- v1.2.13: Windows sound underrun fix (waveOut cushion and rate steering, CD/XA ring reserve), ported from N2O; no underrun in a 45 s intro run, not checked by ear in Dave Mirra.
 
 | Mark | Meaning |
 |------|---------|
@@ -24,9 +32,9 @@ Section numbers match the checklist. Status as of main `ad36e7f` (2026-12-03, af
 | 10 | Controllers | Partial | XInput pads, player 2, DualShock rumble, key and mouse remap, `pad_*` remap, `pad_menu`, tap hold; `stick_deadzone` (round, rescaled, launcher setting); SDL gamepads on Windows when `SDL2.dll` is beside the exe; the launcher downloads SDL 2.30.9 (pinned) only during setup, with consent, and places it with `README-SDL.txt` after each build (a build never downloads); RecompLauncher deadzone slider | A real PlayStation/Switch pad test; profiles, glyphs, hot-plug check, analog mode (left stick acts as d-pad) |
 | 11 | Optimizations | Partial | CPU assist holds 30 fps, `--fullcost` for the game's own VSync loop, hi-res worker threads, `--stats`; triangle drawing reworked 2026-12-03 (turbo golden route 13.8 s to 11.8 s at 1x, 44.7 s to 37.1 s at 4x on one machine (commit a001d40), frames byte-identical at 1x, 2x and 4x) | Frame-time graph in the menu, measured 99th percentile, shader cache (GPU renderer) |
 | 11 | Multithreaded rendering | Partial | Polygons and sprites drawn by worker threads at every scale, the console picture (vram) included (2026-12-05): each worker owns interleaved row bands, and the queue drains before a command would read a vram block a queued one writes or the other way round, so frames stay byte-identical (82 of 82 at 1x, 2x and 4x, and at 32:9; goldens). Turbo ride route, game thread plus host per display frame, fastest of 5 on a Ryzen 7 7800X3D: 1x 2.18 to 1.05 ms, 2x 3.30 to 1.98 ms, 4x 6.28 to 4.35 ms (texels reused along a span at 2x/4x, present converts a row in one vectorisable loop); queue flushed at present, copy and scale change; when threads cannot start, the started ones (or the game thread alone) draw it, tested with `DMRECOMP_GFX_TEST=workersN` (frames identical with 0, 2 and 3 threads against all 8 started on that machine) | Game/render thread split, thread-count setting, multi-thread command recording (GPU renderer), sanitizer run |
-| 14 | Disc handling | Done | Serial check, Redump hashes, `.cue`/`.bin`/`.chd`, ISO refused with a reason, two games by profile | Rev 1 of BMX untested |
+| 14 | Disc handling | Done | Serial check, Redump hashes, `.cue`/`.bin`/`.chd`, ISO refused with a reason, two games by profile; RecompLauncher setup step reports a wrong or bad disc as wrong-input with the disc wanted (v1.2.11) | Rev 1 of BMX untested |
 | 15 | Logging and crashes | Partial | `last-run.log` and `previous-run.log` per game; on a crash a `crash-<time>` folder with `crash.txt`, minidump, settings and log copy, and a dialog that opens it (Windows, tested with null write, stack overflow and abort); "Open log folder" in the menu; the newest 5 crash folders kept, older ones deleted at start (a folder with other files left alone) | "Open log folder" not tried by hand (test runs only log it); Linux path untested |
-| 16 | Regression tests | Partial | `--script`, `--shot-every`, `tools/sweep.py`, `tools/iterate.sh`, `nopad` mode (pads, mouse buttons and keys not read), launchertest 146/146; `tools/golden.py` record/check: 5 scenarios, frames repeat exactly, difference pictures, per-renderer window goldens (gl, vulkan); frame-time check (game-thread cycles per frame, median and 99th percentile per scenario, SLOWER past 25% after 3 tries) | A steadier frame-time measure (cycles vary up to about 30% between runs of one build); goldens for Maximum Remix (the scenarios run on it with `--exe` and `--game maxremix`, but their route is the Freestyle one, not checked to reach the same screens on Remix, and none are recorded); a CI job (goldens and times are local, not committed) |
+| 16 | Regression tests | Partial | `--script`, `--shot-every`, `tools/sweep.py`, `tools/iterate.sh`, `nopad` mode (pads, mouse buttons and keys not read), launchertest 208/208 (2026-12-12); `tools/golden.py` record/check: 5 scenarios, frames repeat exactly, difference pictures, per-renderer window goldens (gl, vulkan); frame-time check (game-thread cycles per frame, median and 99th percentile per scenario, SLOWER past 25% after 3 tries) | A steadier frame-time measure (cycles vary up to about 30% between runs of one build); goldens for Maximum Remix (the scenarios run on it with `--exe` and `--game maxremix`, but their route is the Freestyle one, not checked to reach the same screens on Remix, and none are recorded); a CI job (goldens and times are local, not committed) |
 | 17 | Config versioning | Done | `config_version` (now 3), backup to `.v<N>.bak`, step-by-step migration, newer files left alone, number settings clamped on load and the clamped value written back (warned once); launcher writes and keeps the line | — |
 | 18 | Licences | Partial | Licence files in the repo | One `THIRD_PARTY_LICENSES` list, About page. Not checked in detail |
 
@@ -36,9 +44,9 @@ Section numbers match the checklist. Status as of main `ad36e7f` (2026-12-03, af
 |---|---------|--------|------|---------|
 | 6 | Anti-aliasing | None | Supersampling through `scale` only | FXAA, SMAA, MSAA |
 | 7 | ReShade | None | — | Depth buffer without HUD. Needs the GPU renderer; the CPU renderer has no depth to give |
-| 12 | Audio | Partial | Master volume, SPU reverb, SDL resampler | Music/SFX buses, device picker |
+| 12 | Audio | Partial | Master volume, SPU reverb, SDL resampler; Windows waveOut starts after a 3072-frame cushion and steers the queue toward it, CD/XA waits for about 0.1 s of sound after its ring runs empty (v1.2.13; queue 2525 to 3963 frames in a 45 s intro run, no underrun; not checked by ear) | Music/SFX buses, device picker |
 | 13 | Quality-of-life | Partial | Fast-forward key, `skip_intro`, clean Exit | Screenshot key, accessibility options |
-| 19 | Packaging and updates | Done | Launcher builds from the disc, self-update, Windows zip, Linux tar.xz and AppImage, RecompLauncher json | — |
+| 19 | Packaging and updates | Done | Launcher builds from the disc, self-update (except the Windows zip's launcher, which RecompLauncher or a new zip updates), Windows zip (one folder; the signed embedded Python runs the launcher, no PyInstaller program, since v1.2.12), Linux tar.xz and AppImage, RecompLauncher json with a setup step, one entry per game (Maximum Remix in its own repo since v1.2.9), `.recomp.json` | — |
 | 20 | Linux and Steam Deck | On hold | Builds under WSL, AppImage | Real hardware. Paused at the user's word 2026-11-23 |
 | 21 | Input latency | None | — | Measurement, low-latency mode |
 | 22 | Per-game patch database | Partial | `games/<id>.json`: `patches` (checked replacements), `view_cone`, `hud_slot`, `sky_slot` | Menu toggles per patch, descriptions |
@@ -77,4 +85,15 @@ Next small gaps:
 12. ~~Controls page in the menu (1).~~ Done; needs a hand test.
 13. ~~Near clipping for Maximum Remix (5).~~ Done; played by hand 2026-12-02 (not every level).
 
-When able: multithreaded rendering (11), whenever work touches the renderer.
+~~When able: multithreaded rendering (11).~~ Done 2026-12-05 for the CPU renderer.
+
+Main item now (the user's word, relayed by the release session 2026-12-12): resolution scaling (4), then anti-aliasing (6). In order:
+
+14. 8x internal scale and "match output".
+15. Sharp-bilinear output filter (`smooth` is already bilinear in OpenGL, and in Vulkan where the device can blit linearly).
+16. 2D layers (sprites, movies) scaled apart from 3D.
+17. Vertex precision (polygon wobble, cracks, seams, sprite gaps).
+18. FSR 2/3, DLSS, XeSS: find first whether motion vectors can come from GTE output; report before building.
+19. FXAA or SMAA (6).
+
+Acceptance (the user's terms, stricter than the checklist): 4x at 3440x1440 holds 60 fps; no seams on UI or fonts at 1x, 2x, 4x and 8x; both games checked.
