@@ -93,7 +93,7 @@ Main item now (the user's word, relayed by the release session 2026-12-12): reso
 15. ~~Sharp-bilinear output filter.~~ Done 2026-12-12. Found on the way: OpenGL places the picture half a pixel off when the bar height (window height minus picture height) is odd, for every filter.
 16. 2D layers (sprites, movies) scaled apart from 3D. **Waits on the user's decision**: sprites and movie frames have no detail beyond 1x, so this means choosing a smoothing filter for them, and smoothing tiled sprites and fonts makes seams at tile edges (the acceptance asks for none).
 17. ~~Vertex precision (polygon wobble, cracks, seams, sprite gaps).~~ Done 2026-12-12 (`vertex_precision`). Sprites are whole-pixel rectangles drawn as blocks, so they have no gaps to close. Not done: true-perspective texture mapping (PGXP's other half), wobble not judged in motion by hand.
-18. FSR 2/3, DLSS, XeSS: find first whether motion vectors can come from GTE output; report before building.
+18. ~~FSR 2/3, DLSS, XeSS: find first whether motion vectors can come from GTE output; report before building.~~ Studied 2026-12-12 (`docs/temporal-upscalers.md`): not without a recompiler change, because nothing ties a corner in one frame to the same corner in the last one. Recommendation: do not build it now. **Waits on the user's decision** if it is wanted anyway.
 19. FXAA or SMAA (6).
 
 Acceptance (the user's terms, stricter than the checklist): 4x at 3440x1440 holds 60 fps; no seams on UI or fonts at 1x, 2x, 4x and 8x; both games checked.
