@@ -43,7 +43,9 @@ void gpu_set_scale(void) {
     if (s == hv_scale) return;
     hi_flush();
     free(hv); hv = NULL; hv_scale = 1; glmode = 0;
+    g_gte_prec_live = 0;   /* gte.c keeps fractions only while a picture above 1x is drawn */
     if (s == 1) return;
+    g_gte_prec_live = g_vertex_precision;   /* taken back below if the picture cannot be made */
     if (g_gpu_gl && gfx->r_init(s)) {   /* the picture starts as the console picture enlarged: one copy of all of vram */
         GPrim b; memset(&b, 0, sizeof b);
         b.kind = GK_BLIT; b.w = 1024; b.h = 512;
@@ -56,6 +58,7 @@ void gpu_set_scale(void) {
     hv = malloc((size_t)1024 * s * 512 * s * sizeof *hv);
     if (!hv) {   /* 8x is 64 MB: the console picture is shown instead, and the log says so */
         fprintf(stderr, "[scale] not enough memory for the %dx picture; drawing at 1x\n", s);
+        g_gte_prec_live = 0;
         return;
     }
     hv_scale = s;
@@ -115,7 +118,8 @@ static inline DS ds_now(void) {
     return s;
 }
 typedef struct { int tx, ty, depth, cx, cy; } TexInfo;
-typedef struct { int x, y, r, g, b, u, v; int fx; } Vtx;   /* fx: quarters of a pixel to add to x in the 2x / 4x picture (widescreen, flat polygons); else 0 */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; } Vtx;   /* fx, fy: eighths of a pixel to add in the 2x to 8x picture (widescreen flat polygons,
+                                                                  vertex precision); 0 to 7, nothing at 1x */
 
 static inline void put(const DS *s, u16 *d, u16 c, int semi, int mode) {
     if (s->check_mask && (*d & 0x8000)) return;
@@ -341,9 +345,9 @@ static void tri(const DS *ds, const Vtx *a0, const Vtx *a1, const Vtx *a2, int t
         if (vv[i]->y < miny) miny = vv[i]->y; if (vv[i]->y > maxy) maxy = vv[i]->y;
     }
     if (!big && (maxx - minx >= 1024 || maxy - miny >= 512)) return;
-    s0.x = s0.x * S + s0.fx * S / 4; s1.x = s1.x * S + s1.fx * S / 4; s2.x = s2.x * S + s2.fx * S / 4;   /* fx is 0 to 3: nothing at S = 1 */
-    s0.y *= S; s1.y *= S; s2.y *= S;
-    minx *= S; maxx = maxx * S + (S - 1); miny *= S; maxy *= S;
+    s0.x = s0.x * S + s0.fx * S / 8; s1.x = s1.x * S + s1.fx * S / 8; s2.x = s2.x * S + s2.fx * S / 8;   /* fx, fy are 0 to 7: nothing at S = 1 */
+    s0.y = s0.y * S + s0.fy * S / 8; s1.y = s1.y * S + s1.fy * S / 8; s2.y = s2.y * S + s2.fy * S / 8;
+    minx *= S; maxx = maxx * S + (S - 1); miny *= S; maxy = maxy * S + (S - 1);   /* + S - 1: a corner's fraction can put it there */
     s64 area = (s64)(v1->x - v0->x) * (v2->y - v0->y) - (s64)(v2->x - v0->x) * (v1->y - v0->y);
     if (area == 0) return;
     if (area < 0) { const Vtx *t = v1; v1 = v2; v2 = t; area = -area; }
@@ -562,7 +566,7 @@ static void draw3(const DS *ds, const Vtx *a, const Vtx *b, const Vtx *c3v, int 
         if (!big && (maxx - minx >= 1024 || maxy - miny >= 512)) return;   /* the hardware drops oversized primitives */
         GPrim p; memset(&p, 0, sizeof p);
         p.kind = GK_TRI;
-        for (int i = 0; i < 3; i++) { p.vx[i] = c3[i]->x; p.vfx[i] = c3[i]->fx; p.vy[i] = c3[i]->y; p.vr[i] = c3[i]->r; p.vg[i] = c3[i]->g; p.vb[i] = c3[i]->b; p.vu[i] = c3[i]->u; p.vv[i] = c3[i]->v; }
+        for (int i = 0; i < 3; i++) { p.vx[i] = c3[i]->x; p.vfx[i] = c3[i]->fx; p.vfy[i] = c3[i]->fy; p.vy[i] = c3[i]->y; p.vr[i] = c3[i]->r; p.vg[i] = c3[i]->g; p.vb[i] = c3[i]->b; p.vu[i] = c3[i]->u; p.vv[i] = c3[i]->v; }
         p.textured = textured != 0; p.raw = raw != 0; p.semi = semi != 0; p.semimode = semimode;
         p.dither = ds->dither && (gouraud || (textured && !raw));
         p.tx = ti->tx; p.ty = ti->ty; p.depth = ti->depth; p.cx = ti->cx; p.cy = ti->cy;
@@ -624,8 +628,18 @@ static void near_piece(NDraw *d, const NScreen *sc, int n) {
     Vtx o[12];
     for (int k = 0; k < m; k++) {
         double fx = floor(t2[k].x);
-        o[k].x = (int)fx; o[k].fx = (int)((t2[k].x - fx) * 4.0); if (o[k].fx > 3) o[k].fx = 3;
-        o[k].y = (int)floor(t2[k].y + 0.5);
+        o[k].x = (int)fx;
+        if (g_gte_prec_live) {   /* vertex precision: eighths in both directions, so an exact corner lands where its neighbours put it.
+                                    The rows of split points in the console picture (vram) then round down, not to nearest:
+                                    these pieces are widescreen geometry the console never drew. */
+            double fy = floor(t2[k].y);
+            o[k].fx = (int)((t2[k].x - fx) * 8.0); if (o[k].fx > 7) o[k].fx = 7;
+            o[k].y = (int)fy; o[k].fy = (int)((t2[k].y - fy) * 8.0); if (o[k].fy > 7) o[k].fy = 7;
+        } else {   /* quarters across, as before (as eighths); whole rows */
+            o[k].fx = (int)((t2[k].x - fx) * 4.0); if (o[k].fx > 3) o[k].fx = 3;
+            o[k].fx *= 2; o[k].fy = 0;
+            o[k].y = (int)floor(t2[k].y + 0.5);
+        }
         o[k].r = (int)(t2[k].r + 0.5); o[k].g = (int)(t2[k].g + 0.5); o[k].b = (int)(t2[k].b + 0.5);
         o[k].u = (int)(t2[k].u + 0.5); o[k].v = (int)(t2[k].v + 0.5);
     }
@@ -684,7 +698,9 @@ static void near_tri(const DS *ds, const Vtx *v, const NearVtx *nv, const int *i
     NScreen sc[4];
     for (int k = 0; k < n; k++) {
         double x, y;
-        if (cz[k].orig >= 0 && nv[cz[k].orig].exact) { x = v[cz[k].orig].x; y = v[cz[k].orig].y; }   /* the console's own place */
+        if (cz[k].orig >= 0 && nv[cz[k].orig].exact) {   /* the console's own place, with its fraction (vertex precision) as its neighbours have it */
+            x = v[cz[k].orig].x + v[cz[k].orig].fx / 8.0; y = v[cz[k].orig].y + v[cz[k].orig].fy / 8.0;
+        }
         else {
             s64 sx16; s32 sy; const NearVtx *p = &nv[cz[k].orig >= 0 ? cz[k].orig : idx[0]];
             near_project(p, (s32)cz[k].x, (s32)cz[k].y, (s32)cz[k].z, &sx16, &sy);
@@ -708,12 +724,14 @@ static void near_tri(const DS *ds, const Vtx *v, const NearVtx *nv, const int *i
    past x = 1023, so its x is read as the full halfword the game wrote, not as the 11 bits the console keeps; the
    squeeze brings it back on screen. */
 int gpu_2d;
+int gpu_3d;   /* mem.c: the 3D part of the drawing list is being drawn (its slots before GAME_HUD_SLOT); vertex precision is used only there */
 extern int g_ws_kq;
 static void cmd_polygon(void) {
     u32 c = fifo[0], op = c >> 24;
     int quad = op & 8, textured = op & 4, semi = op & 2, raw = op & 1, gouraud = op & 0x10;
     int n = quad ? 4 : 3, k = 1;
     Vtx v[4]; TexInfo ti = { 0 }; int projected = 0;   /* corners that came out of the GTE (widescreen) */
+    int pfx[4], pfy[4], nw[4], pn = 0;                 /* vertex precision: each corner's fraction, how many were found */
     u32 clut = 0, tpage = g.texpage;
     /* near_clip.h: with widescreen on, the corners of a 3D polygon are looked up; one the console projected wrongly
        sends the whole polygon to near_tri */
@@ -722,7 +740,9 @@ static void cmd_polygon(void) {
         u32 col = (i > 0 && gouraud) ? fifo[k++] : fifo[0];
         u32 xy = fifo[k++];
         v[i].r = col & 0xff; v[i].g = (col >> 8) & 0xff; v[i].b = (col >> 16) & 0xff;
-        v[i].x = (gpu_2d == 2 ? (s32)(s16)xy : sx11(xy)) + g.ox; v[i].y = sx11(xy >> 16) + g.oy; v[i].fx = 0;
+        v[i].x = (gpu_2d == 2 ? (s32)(s16)xy : sx11(xy)) + g.ox; v[i].y = sx11(xy >> 16) + g.oy; v[i].fx = v[i].fy = 0;
+        pfx[i] = pfy[i] = 0; nw[i] = 0;
+        if (g_gte_prec_live && gpu_3d && gpu_2d != 2 && gte_prec_find(xy, &pfx[i], &pfy[i]) != 0) pn++;   /* present, usable or not */
         if (nearon) {
             NearVtx p;
             if (gte_near_find(xy, &p)) {
@@ -735,7 +755,7 @@ static void cmd_polygon(void) {
                     if (p.ymode) y = (y + GAME_VERTEX_Y_ADD) >> GAME_VERTEX_Y_SHIFT;
 #endif
                     v[i].x = sx11((u32)x) + g.ox; v[i].y = sx11((u32)y) + g.oy;
-                    nearwrong = 1;
+                    nearwrong = 1; nw[i] = 1;
                 }
             } else nearfound = 0;   /* other words keep the console's 11 bits: the game relies on them wrapping */
         }
@@ -747,13 +767,20 @@ static void cmd_polygon(void) {
             if (i == 1) tpage = uv >> 16;
         } else v[i].u = v[i].v = 0;
     }
+    /* vertex precision: in the 3D slots every corner found keeps its fraction (a shared word gets the same answer in
+       every polygon, so edges stay closed); in the flat part only a polygon whose corners were all projected, a model
+       the game put in front, so text is never moved. "Projected" counts a word whose fraction is unusable too (its
+       fraction stays 0), so the test depends on the words alone and neighbours agree. A corner the console projected
+       wrongly (near_clip.h) keeps none. */
+    if (pn && (gpu_3d == 1 || pn == n))
+        for (int i = 0; i < n; i++) if (!nw[i]) { v[i].fx = pfx[i]; v[i].fy = pfy[i]; }
     if (gpu_2d && projected < n) {   /* all corners projected: a 3D polygon the game put in front, squeezed already */
         int lo = v[0].x, hi = lo, wide = g.dx2 - g.dx1 + 1, mid = g.dx1 + wide / 2;
         for (int i = 1; i < n; i++) { if (v[i].x < lo) lo = v[i].x; if (v[i].x > hi) hi = v[i].x; }
         if (hi - lo < wide - wide / 8)
             for (int i = 0; i < n; i++) {   /* to a quarter of a pixel: the 2x and 4x pictures use the fraction, small text needs it */
                 int q = (int)(((s64)(v[i].x - mid) * 4 * g_ws_kq + 0x8000) >> 16);
-                v[i].x = mid + (q >> 2); v[i].fx = q & 3;
+                v[i].x = mid + (q >> 2); v[i].fx = (q & 3) * 2; v[i].fy = 0;   /* quarters, as eighths */
             }
     }
     int semimode = (g.texpage >> 5) & 3;

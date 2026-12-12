@@ -34,7 +34,7 @@ static u32 dma_words(int ch) {
 int mdec_dma_ready(int ch);  /* mdec.c: returns 0 to keep the channel busy */
 
 #include "game.h"   /* GAME_HUD_SLOT, GAME_SKY_SLOT */
-extern int g_ws_kq, gpu_2d;
+extern int g_ws_kq, gpu_2d, gpu_3d;
 #ifndef GAME_SKY_SLOT
 #define GAME_SKY_SLOT -1
 #endif
@@ -54,22 +54,40 @@ static void dma_run(int ch) {
                finish texts) in the slots from 1534 on, so counting the slots passed tells the two apart: gpu_2d is set
                for the flat part, and gpu.c squeezes it like the 3D picture (GAME_HUD_SLOT, from games/<id>.json). The sky
                backdrop is flat too, in slot 1 (GAME_SKY_SLOT), and gets the same squeeze (ws_sky_left in host_common.c). */
-            int slots = 0;
+            int slots = 0, full = 0;
+#ifdef GAME_HUD_SLOT
+            /* Vertex precision (gte.c) is used only in a list that is the 3D scene, so a menu's text is never moved: the
+               list's slots are counted first (only its links are read). In the scene, gpu_3d is 1 for the 3D slots and 2
+               for the flat part, where a polygon gets its fractions only when all its corners were projected (a model
+               the game put in front). */
+            if (g_gte_prec_live) {
+                u32 b = a; int s = 0;
+                for (int guard = 0; guard < 0x100000; guard++) {
+                    u32 h = ram32(b);
+                    if (!(h >> 24)) s++;
+                    if (h & 0x800000) break;
+                    b = h & 0x1ffffcu;
+                }
+                full = s >= GAME_HUD_SLOT;
+            }
+#endif
             for (int guard = 0; guard < 0x100000; guard++) {
                 u32 h = ram32(a);
 #ifdef GAME_HUD_SLOT
                 if (!(h >> 24)) slots++;
                 gpu_2d = g_ws_kq == 65536 ? 0 : slots == GAME_SKY_SLOT ? 2 : slots >= GAME_HUD_SLOT;   /* 2: the sky (gpu.c) */
+                gpu_3d = !full ? 0 : slots >= GAME_HUD_SLOT ? 2 : slots > GAME_SKY_SLOT;   /* the sky is flat */
 #endif
                 for (u32 i = 0, c = h >> 24; i < c; i++) gpu_write_gp0(ram32(a + 4 + 4 * i));
                 if (h & 0x800000) break;
                 a = h & 0x1ffffcu;
             }
-            gpu_2d = 0;
+            gpu_2d = 0; gpu_3d = 0;
 #ifdef GAME_HUD_SLOT
             if (slots >= GAME_HUD_SLOT) gte_sxy_clear();   /* that was the 3D list: the next frame's projections start afresh */
+            else gte_prec_tidy();   /* menus: projections pile up without a 3D list to end them */
 #endif
-            (void)slots;
+            (void)slots; (void)full;
         } else {
             n = dma_words(ch);
             if (dir) for (u32 i = 0; i < n; i++) gpu_write_gp0(ram32(a + 4 * i));

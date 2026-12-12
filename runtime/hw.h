@@ -97,6 +97,10 @@ void host_fatal(const char *fmt, ...);
 void host_audio_push(const s16 *lr, int frames);
 int  gte_sxy_seen(u32 xy);          /* widescreen: this screen position came out of the GTE since the last 3D drawing list */
 void gte_sxy_clear(void);
+extern int g_vertex_precision;      /* setting: corners keep the GTE's fraction of a pixel in the 2x to 8x picture */
+extern int g_gte_prec_live;         /* gpu.c: that is happening now (the setting on, a scale above 1, CPU or GPU renderer) */
+int  gte_prec_find(u32 xy, int *fx, int *fy);   /* -> 1 and eighths of a pixel; 0 never projected; -1 projected, fraction unusable */
+void gte_prec_tidy(void);           /* after a list that was not the 3D scene: empties the table if it has filled up */
 
 /* module dispatch */
 psx_fn psx_lookup(u32 addr);

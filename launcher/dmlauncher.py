@@ -1821,6 +1821,9 @@ SETTINGS = [
      "vulkan = Vulkan first (falls back to OpenGL); gl = OpenGL"),
     ("gpu_gl", "Video", "Draw above 1x on the graphics card (early prototype)", "bool", B01, "0",
      "1 = at a scale above 1 the graphics card draws the picture instead of the processor (early prototype)"),
+    ("vertex_precision", "Video", "Precise 3D corners above 1x", "bool", B01, "1",
+     "1 = above 1x, 3D corners are placed between whole pixels as the console worked them out (less wobble); "
+     "0 = on whole pixels, as the console drew them"),
     ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth", "sharp-bilinear"], "nearest",
      "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended, "
      "sharp-bilinear = sharp pixels of even size, blended only at their edges (F7)"),

@@ -172,6 +172,7 @@ int host_set_option(const char *name, const char *val) {
     }
     if (!_stricmp(name, "renderer")) { if (!_stricmp(val, "gl")) g_renderer = 0; else if (!_stricmp(val, "vulkan")) g_renderer = 1; else if (!_stricmp(val, "auto")) g_renderer = 2; else return 0; return 1; }
     if (!_stricmp(name, "gpu_gl")) { g_gpu_gl = atoi(val) != 0; return 1; }
+    if (!_stricmp(name, "vertex_precision")) { g_vertex_precision = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "scale_auto")) { g_scale_auto = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "filter")) { if (!_stricmp(val, "nearest")) g_filter = 0; else if (!_stricmp(val, "smooth")) g_filter = 1; else if (!_stricmp(val, "sharp-bilinear")) g_filter = 2; else return 0; return 1; }
     if (!_stricmp(name, "aspect")) { if (!_stricmp(val, "4:3")) g_aspect = 0; else if (!_stricmp(val, "stretch")) g_aspect = 1; else return 0; return 1; }
@@ -336,6 +337,8 @@ static void config_write_default(const char *path) {
                "renderer = auto\n"
                "# 1 = at scale 2 or 4, draw the picture on the graphics card instead of the processor (early prototype)\n"
                "gpu_gl = 0\n"
+               "# 1 = above 1x, place 3D corners between whole pixels as the console worked them out (less wobble); 0 = as the console drew them\n"
+               "vertex_precision = 1\n"
                "# How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended,\n"
                "# sharp-bilinear = sharp pixels with even sizes, blended only at their edges (F7)\n"
                "filter = nearest\n"

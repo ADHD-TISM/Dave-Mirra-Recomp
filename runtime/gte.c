@@ -217,7 +217,77 @@ void near_project(const NearVtx *v, s32 x, s32 y, s32 z, s64 *sx16, s32 *sy) {
 #endif
     *sy = yi;
 }
+/* Vertex precision (vertex_precision): the console draws a corner at the whole pixel the GTE rounds down to. Above 1x
+   the picture has room for the rest, so every corner projected since the last 3D list keeps its fraction here, in
+   eighths of a pixel (enough for 8x), by its screen word. A word two corners gave with different fractions is marked
+   and then not used: both polygons that share an edge look up the same word and get the same answer, so the edge
+   stays closed whatever is found. The table is emptied by moving to the next generation. */
+int g_vertex_precision = 1, g_gte_prec_live;
+#define PREC_SLOTS 32768
+static struct { u32 key, gen; u8 fx, fy, bad; } prec_tab[PREC_SLOTS];
+static u32 prec_gen = 1; static int prec_n;
+static void prec_note(u32 key, int fx, int fy) {
+    u32 h = (key * 2654435761u) >> 17;
+    for (int i = 0; i < 8; i++, h = (h + 1) & (PREC_SLOTS - 1)) {
+        if (prec_tab[h].gen != prec_gen) {
+            prec_tab[h].gen = prec_gen; prec_tab[h].key = key; prec_tab[h].fx = (u8)fx; prec_tab[h].fy = (u8)fy; prec_tab[h].bad = 0;
+            prec_n++; return;
+        }
+        if (prec_tab[h].key == key) {
+            if (prec_tab[h].fx != fx || prec_tab[h].fy != fy) prec_tab[h].bad = 1;
+            return;
+        }
+    }
+}
+static int prec_get(u32 key, int *fx, int *fy) {   /* 1 found, 0 not there, -1 there but not usable */
+    u32 h = (key * 2654435761u) >> 17;
+    for (int i = 0; i < 8 && prec_tab[h].gen == prec_gen; i++, h = (h + 1) & (PREC_SLOTS - 1))
+        if (prec_tab[h].key == key) {
+            if (prec_tab[h].bad) return -1;
+            *fx = prec_tab[h].fx; *fy = prec_tab[h].fy;
+            return 1;
+        }
+    return 0;
+}
+/* -> 1 and the fraction; 0 when no corner gave this word; -1 when one did but its fraction cannot be used (two corners
+   gave the word with different fractions, or two readings answer). The outputs are written only on 1. */
+int gte_prec_find(u32 word, int *out_x, int *out_y) {
+    if (!prec_n) return 0;
+    int fx0 = 0, fy0 = 0, *fx = &fx0, *fy = &fy0, found = 0;
+#ifdef GAME_VERTEX_Y_ADD
+    /* The game writes y as (Y + ADD) >> SHIFT: it draws its 3D at a fraction of the GTE's rows, so the word is read
+       back to the GTE rows it can have come from (the word as it is would only match unrelated corners). Exactly one
+       reading may answer, as in gte_near_find. The corner's place on the drawn rows is (Y + f + ADD) / 2^SHIFT. */
+    s32 yw = (s16)(word >> 16);
+    for (int k = 0; k < (1 << GAME_VERTEX_Y_SHIFT); k++) {
+        s32 y = yw * (1 << GAME_VERTEX_Y_SHIFT) - GAME_VERTEX_Y_ADD + k;
+        if (y < -0x8000 || y > 0x7fff) continue;
+        int ax, ay, r = prec_get((word & 0xffffu) | ((u32)y << 16), &ax, &ay);
+        if (r < 0) return -1;
+        if (r > 0) {
+            if (found) return -1;
+            int low = (y + GAME_VERTEX_Y_ADD) & ((1 << GAME_VERTEX_Y_SHIFT) - 1);   /* the whole GTE rows the shift dropped */
+            *fx = ax; *fy = ((low << 3) + ay) >> GAME_VERTEX_Y_SHIFT;
+            found = 1;
+        }
+    }
+#else
+    found = prec_get(word, fx, fy);
+    if (found < 0) return -1;
+#endif
+    if (found) { *out_x = fx0; *out_y = fy0; }
+    return found;
+}
+static void prec_clear(void) {
+    if (!prec_n) return;
+    if (++prec_gen == 0) { memset(prec_tab, 0, sizeof prec_tab); prec_gen = 1; }   /* after 2^32 lists: no old entry may read as new */
+    prec_n = 0;
+}
+/* A 3D frame projects about 750 corners (Dave Mirra, a ride), and its list empties the table. Menus project too but
+   send no 3D list: past a quarter of the table it is emptied, which a 3D frame never reaches. */
+void gte_prec_tidy(void) { if (prec_n > PREC_SLOTS / 4) prec_clear(); }
 void gte_sxy_clear(void) {
+    prec_clear();
     if (sxy_n) { memset(sxy_used, 0, sizeof sxy_used); sxy_n = 0; }
     if (near_n) { for (int i = 0; i < NEAR_SLOTS; i++) near_tab[i].used = 0; near_n = 0; }
 }
@@ -243,6 +313,7 @@ static void rtp(int v, int sh, int lm, int last) {
     s32 X = LmG(1, sx >> 16);
     sy = F((s64)n * IR2 + OFY);
     s32 Y = LmG(2, sy >> 16);
+    int prec_ok = (sx >> 16) == X && (sy >> 16) == Y;   /* vertex precision: the place was not clamped (before near clipping changes X, Y) */
     MAC0 = (s32)sy;
 #ifdef GAME_NEAR_CLIP
     int exact = 1;
@@ -257,6 +328,9 @@ static void rtp(int v, int sh, int lm, int last) {
 #endif
     SXY(0) = SXY(1); SXY(1) = SXY(2);
     SXY(2) = (s32)(((u32)X & 0xffff) | ((u32)Y << 16));
+    /* vertex precision: the fraction below the whole pixel, unless the divide overflowed or the place was clamped */
+    if (g_gte_prec_live && prec_ok && H < (u32)SZ(3) * 2)
+        prec_note((u32)SXY(2), (int)((sx >> 13) & 7), (int)((sy >> 13) & 7));
     if (g_ws_kq != 65536) {
         sxy_note((u32)SXY(2));
 #ifdef GAME_NEAR_CLIP
