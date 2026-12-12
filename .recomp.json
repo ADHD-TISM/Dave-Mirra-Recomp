@@ -1,0 +1,15 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Dave Mirra Freestyle BMX",
+  "wikidata": "Q5229396",
+  "system": "PS1",
+  "type": "recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux"],
+  "approach": "Static recompilation of the MIPS code to C, built on the player's PC from their own disc",
+  "original": {"region": "USA", "serial": "SLUS-01026"},
+  "launchers": [{"path": "recomplauncher.json"}],
+  "maintainers": [{"name": "ADHD-TISM", "link": "https://github.com/ADHD-TISM"}],
+  "links": [{"label": "Maximum Remix releases (built from this source)", "url": "https://github.com/ADHD-TISM/Dave-Mirra-Maximum-Remix-Recomp"}],
+  "notes": "The Linux build is early work in progress: checked under WSL only, not yet on real Linux hardware or a Steam Deck."
+}
