@@ -182,23 +182,32 @@ void plat_pad_rumble(int n, uint16_t large, uint16_t small) {
 }
 
 /* ------------------------------------------------------------ audio --- */
-#define NBUF 8
-#define BUF_FRAMES 1024
+/* The game produces 735 sound frames per video frame, and video frames are paced at 59.94 Hz, so sound arrives at
+   44056 frames a second against the device's 44100: left alone the queue drains and sits near empty, and every slow
+   frame (a scene change, a movie starting) left it empty for a moment, which crackled. As in plat_sdl.c: the device
+   starts once a cushion of AQ_TARGET frames is queued, the queue is steered toward it by stretching or squeezing each
+   block a few frames, and running dry pauses the device for one clean gap while the cushion is rebuilt. */
+#define NBUF 16
+#define BUF_FRAMES 512
+#define AQ_TARGET 3072   /* frames the queue is steered toward; the device starts once it is reached */
+#define AQ_GAIN 128      /* frames of queue error per frame of correction */
+#define AQ_STEP 12       /* the most a block is stretched or squeezed (1.6%) */
+#define AQ_MAX 7168      /* above this the block is dropped: the device is far behind */
 static HWAVEOUT wo;
 static WAVEHDR hdr[NBUF];
 static int16_t abuf[NBUF][BUF_FRAMES * 2];
-static int afill, acur;
+static int afill, acur, audio_started;
 
 void plat_audio_init(void) {
     WAVEFORMATEX f = { WAVE_FORMAT_PCM, 2, 44100, 44100 * 4, 4, 16, 0 };
     if (waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { wo = NULL; return; }
+    waveOutPause(wo);   /* until the cushion is there (plat_audio_push starts it) */
     for (int i = 0; i < NBUF; i++) {
         hdr[i].lpData = (LPSTR)abuf[i]; hdr[i].dwBufferLength = BUF_FRAMES * 4;
         hdr[i].dwFlags = WHDR_DONE;
     }
 }
-void plat_audio_push(const int16_t *lr, int frames) {
-    if (!wo) return;
+static void audio_queue(const int16_t *lr, int frames) {
     for (int i = 0; i < frames; i++) {
         WAVEHDR *h = &hdr[acur];
         if (afill == 0) {
@@ -213,6 +222,34 @@ void plat_audio_push(const int16_t *lr, int frames) {
             afill = 0; acur = (acur + 1) % NBUF;
         }
     }
+}
+void plat_audio_push(const int16_t *lr, int frames) {
+    static int16_t out[(4096 + AQ_STEP) * 2];
+    static unsigned underruns, pushes;
+    if (!wo || frames <= 0 || frames > 4096) return;
+    pushes++;
+    int pending = 0;   /* blocks handed to the device and not played yet */
+    for (int i = 0; i < NBUF; i++) if (!(hdr[i].dwFlags & WHDR_DONE)) pending++;
+    int q = pending * BUF_FRAMES + afill;
+    if (audio_started && pending == 0) {   /* ran dry: one clean gap while the cushion is rebuilt, not a train of clicks */
+        if (pushes > 120 && underruns++ < 20) fprintf(stderr, "[audio] underrun %u at block %u\n", underruns, pushes);
+        audio_started = 0;
+        waveOutPause(wo);
+    }
+    if (q > AQ_MAX) return;   /* the device is far behind: drop */
+    int d = audio_started ? (AQ_TARGET - q) / AQ_GAIN : 0;   /* no steering while the cushion is being built */
+    d = d > AQ_STEP ? AQ_STEP : d < -AQ_STEP ? -AQ_STEP : d;
+    int m = frames + d;
+    if (frames < 2 + AQ_STEP || m == frames) audio_queue(lr, m = frames);
+    else {   /* resample frames -> m by linear interpolation, end to end */
+        for (int i = 0; i < m; i++) {
+            int64_t pos = (int64_t)i * (frames - 1) * 256 / (m - 1);
+            int a = (int)(pos >> 8), f = (int)(pos & 255), b = a + 1 < frames ? a + 1 : a;
+            for (int c = 0; c < 2; c++) out[i * 2 + c] = (int16_t)((lr[a * 2 + c] * (256 - f) + lr[b * 2 + c] * f) >> 8);
+        }
+        audio_queue(out, m);
+    }
+    if (!audio_started && q + m >= AQ_TARGET) { audio_started = 1; waveOutRestart(wo); }
 }
 
 /* ------------------------------------------------------------ video --- */

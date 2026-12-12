@@ -119,6 +119,13 @@ static void key_off(u32 mask) {
 /* ---- CD audio ring ---- */
 #define CDR 32768
 static s16 cdring[CDR * 2]; static u32 cd_w, cd_r;
+/* XA and CD audio arrive a sector at a time, exactly as fast as they are played (a 2x movie: 2352 samples every 8
+   sectors; CD audio: 588 every sector), so the ring never builds a reserve: a sector a little late (the uneven
+   interleave at the start of a movie, a seek) left the ring empty, and the gaps of silence crackled. After the ring
+   runs empty, play waits until CD_LEAD samples are in it (about 0.1 s), or until nothing more has come for as long
+   (the end of a stream, which is then played out). */
+#define CD_LEAD 4704
+static int cd_waiting = 1; static u32 cd_idle;
 void spu_cd_audio(const s16 *lr, int frames) {
     for (int i = 0; i < frames; i++) {
         if (cd_w - cd_r >= CDR) cd_r++;   /* overflow: drop oldest */
@@ -126,6 +133,7 @@ void spu_cd_audio(const s16 *lr, int frames) {
         cdring[(cd_w % CDR) * 2 + 1] = lr[i * 2 + 1];
         cd_w++;
     }
+    cd_idle = 0;
 }
 
 /* ---- reverb ----
@@ -219,7 +227,10 @@ void spu_render(s16 *out, int frames) {
         /* 64-bit: 24 loud voices sum past 16 bits, and that times the master volume can pass 32 bits (signed overflow
            turned a loud sample negative); the result is clamped at the end as before */
         l = (s32)((s64)l * mvl >> 15); r = (s32)((s64)r * mvr >> 15);
-        if (cd_r != cd_w) {
+        if (cd_idle < 0x7fffffff) cd_idle++;
+        if (cd_r == cd_w) cd_waiting = 1;
+        else if (cd_waiting && (cd_w - cd_r >= CD_LEAD || cd_idle >= CD_LEAD)) cd_waiting = 0;
+        if (cd_r != cd_w && !cd_waiting) {
             s32 cl = cdring[(cd_r % CDR) * 2], cr = cdring[(cd_r % CDR) * 2 + 1]; cd_r++;
             if (spucnt & 1) { l += cl * cvl >> 15; r += cr * cvr >> 15; }
             if ((spucnt & 5) == 5) { el += cl * cvl >> 15; er += cr * cvr >> 15; }
