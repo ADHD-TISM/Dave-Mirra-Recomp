@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <sys/stat.h>   /* config_backup */
 #include <math.h>
+#include <time.h>   /* the screenshot key: file names */
 #include "hw.h"
 #include "host.h"
 #include "game.h"   /* GAME_NAME: written into gen/ by tools/regen.py */
@@ -102,8 +103,10 @@ static int keymap[16][MAXKEYS] = {
     [10] = { 'Q' }, [11] = { 'W' }, [8] = { '1' }, [9] = { '3' } };
 static int key_turbo = HK_TAB;
 /* keys for the display actions, indexed by the HOT_ numbers in host.h */
-static int hotkeys[6] = { HK_F11, HK_F6, HK_F7, HK_F8, HK_F9, HK_F10 };
-static const char *const hotkey_opts[6] = { "key_fullscreen", "key_scale", "key_filter", "key_aspect", "key_fsr", "key_widescreen" };
+static int hotkeys[HOT_COUNT] = { HK_F11, HK_F6, HK_F7, HK_F8, HK_F9, HK_F10, HK_F12 };
+static const char *const hotkey_opts[HOT_COUNT] = { "key_fullscreen", "key_scale", "key_filter", "key_aspect", "key_fsr", "key_widescreen",
+                                                    "key_screenshot" };
+static int key_is_button(int k);   /* the screenshot key gives way to a console button or another key's job (user_screenshot) */
 static int key_menu = HK_ESCAPE;   /* opens the in-game menu (host_menu.h) */
 static int pad_menu[2];             /* and so do these gamepad controls of player 1, held together (X_ numbers; the second may be none):
                                        pad_menu, Back + Start unless changed. Set in host_set_option and before the settings are read. */
@@ -243,7 +246,7 @@ int host_set_option(const char *name, const char *val) {
         pad_menu[0] = got[0]; pad_menu[1] = got[1];
         return 1;
     }
-    for (int i = 0; i < 6; i++) if (!_stricmp(hotkey_opts[i], name)) { int vk = key_parse(val); if (vk < 0) return 0; hotkeys[i] = vk; return 1; }
+    for (int i = 0; i < HOT_COUNT; i++) if (!_stricmp(hotkey_opts[i], name)) { int vk = key_parse(val); if (vk < 0) return 0; hotkeys[i] = vk; return 1; }
     for (int i = 0; key_opts[i].name; i++) if (!_stricmp(key_opts[i].name, name)) {   /* up to MAXKEYS keys, separated by commas */
         char buf[128]; snprintf(buf, sizeof buf, "%s", val);
         int list[MAXKEYS] = { 0 }, n = 0;
@@ -418,8 +421,9 @@ static void config_write_default(const char *path) {
     fprintf(f, "# The same on player 1's gamepad: one control, or two held together joined by + (back+start,\n"
                "# ls+rs = both sticks pressed, lb+rb ...), or none. Of two, the game can get the one pressed first.\n"
                "pad_menu = %s%s%s\n", xnames[pad_menu[0]], pad_menu[1] ? "+" : "", pad_menu[1] ? xnames[pad_menu[1]] : "");
-    fprintf(f, "\n# Keys for the display actions (one key each, or none)\n");
-    for (int i = 0; i < 6; i++) fprintf(f, "%s = %s\n", hotkey_opts[i], key_label(hotkeys[i]));
+    fprintf(f, "\n# Keys for the display actions (one key each, or none); key_screenshot saves the window's picture\n"
+               "# in the screenshots folder\n");
+    for (int i = 0; i < HOT_COUNT; i++) fprintf(f, "%s = %s\n", hotkey_opts[i], key_label(hotkeys[i]));
     fprintf(f, "\n# Mouse. Each button and wheel direction presses a pad button: up right down left start select\n"
                "# cross circle square triangle l1 r1 l2 r2 l3 r3 none\n");
     for (int i = 0; i < MS_COUNT; i++) {
@@ -574,8 +578,12 @@ static void poll_input(void) {
         tap_was = now;
     }
     turbo = key(key_turbo);
-    static int hot_down[6];   /* a display key acts once when it goes down */
-    for (int i = 0; i < 6; i++) { int d = key(hotkeys[i]); if (d && !hot_down[i]) host_hotkey(i); hot_down[i] = d; }
+    static int hot_down[HOT_COUNT];   /* a display key acts once when it goes down */
+    for (int i = 0; i < HOT_COUNT; i++) {
+        int d = key(hotkeys[i]);
+        if (d && !hot_down[i] && !(i == HOT_SHOT && key_is_button(hotkeys[i]))) host_hotkey(i);
+        hot_down[i] = d;
+    }
     int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
     mouse_input(&b[0]);
     /* looking for a controller that is not there is slow, so only retry once a second */
@@ -711,8 +719,12 @@ static void show_settings(void) {
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
 }
+static int shot_want;   /* the screenshot key was pressed: the next frame is saved (host_frame) */
+static unsigned shot_key_at;   /* --shot-key-at FRAME (a test aid): the screenshot key is pressed at that frame */
+void host_set_shot_key_at(const char *t) { shot_key_at = (unsigned)strtoul(t, NULL, 10); }
 void host_hotkey(int which) {
     switch (which) {
+    case HOT_SHOT: shot_want = 1; return;
     case HOT_FULLSCREEN: set_fullscreen(!g_fullscreen); return;
     case HOT_SCALE: g_gpu_scale = scale_step(g_gpu_scale, 1); scale_apply(); break;   /* 1, 2, 4, 8, match */
     case HOT_FILTER: g_filter = (g_filter + 1) % 3; break;   /* nearest, smooth, sharp bilinear */
@@ -917,24 +929,28 @@ static void png_chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u32 c = crc32b(crc32b(0, h + 4, 4), d, n);
     u8 cb[4] = { (u8)(c >> 24), (u8)(c >> 16), (u8)(c >> 8), (u8)c }; fwrite(cb, 1, 4, f);
 }
-static void save_png(const char *path) {
+static int png_write(const char *path, const u32 *src, int w, int h);
+static int save_png_as(const char *path, int window) {   /* -> 1 written */
     int w = fb_w, h = fb_h, grabbed = 0;
     const u32 *src = fb;
-    if (g_shot_window && gfx->hw) {   /* what is actually put in the window, not the internal picture */
+    if (window && gfx->hw) {   /* what is actually put in the window, not the internal picture */
         int gw, gh; const u32 *gp;
         want_grab = 1; present(); want_grab = 0;
         if ((gp = gfx->grab(&gw, &gh)) != NULL) { src = gp; w = gw; h = gh; grabbed = 1; }
     }
     if (!grabbed) { src = fb; w = fb_w; h = fb_h; }   /* read now: the present above may have moved fb (fb_room) */
+    return png_write(path, src, w, h);
+}
+static int png_write(const char *path, const u32 *src, int w, int h) {
     u32 raw = (u32)(w * 3 + 1) * h;
     u8 *z = malloc(raw + (raw / 65535 + 1) * 5 + 16), *o = z;
     u8 *img = malloc(raw), *q = img;
     if (!z || !img) {   /* a screenshot is a test aid: skipped, never a crash (and an older file of that name is kept) */
         fprintf(stderr, "[shot] not enough memory for %s; skipped\n", path);
-        free(z); free(img); return;
+        free(z); free(img); return 0;
     }
     FILE *f = fopen(path, "wb");   /* opened only now: nothing is truncated before the shot can be made */
-    if (!f) { free(z); free(img); return; }
+    if (!f) { free(z); free(img); return 0; }
     for (int y = 0; y < h; y++) { *q++ = 0; for (int x = 0; x < w; x++) { u32 p = src[y * w + x]; *q++ = (u8)(p >> 16); *q++ = (u8)(p >> 8); *q++ = (u8)p; } }
     *o++ = 0x78; *o++ = 0x01;
     u32 a = 1, b = 0;
@@ -949,7 +965,43 @@ static void save_png(const char *path) {
     fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
     u8 ih[13] = { (u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w, (u8)(h >> 24), (u8)(h >> 16), (u8)(h >> 8), (u8)h, 8, 2, 0, 0, 0 };
     png_chunk(f, "IHDR", ih, 13); png_chunk(f, "IDAT", z, (u32)(o - z)); png_chunk(f, "IEND", NULL, 0);
-    fclose(f); free(z); free(img);
+    int ok = !ferror(f);
+    if (fclose(f) != 0) ok = 0;
+    free(z); free(img);
+    return ok;
+}
+static void save_png(const char *path) { save_png_as(path, g_shot_window); }
+/* The screenshot key: what the window shows (OpenGL, Vulkan: at the window's size, FSR and filters included, read back
+   from the frame just shown, host_frame; the plain window: the internal picture), never the menu, as
+   screenshots/<game id>-<local time>.png in the game folder. When the window picture cannot be read back, no file is
+   written (the internal picture may then not be in memory). */
+#ifdef _WIN32
+#include <direct.h>
+#define shot_mkdir(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define shot_mkdir(p) mkdir(p, 0755)
+#endif
+static void user_screenshot(void) {   /* after a present made with want_grab set */
+    const u32 *src = fb; int w = fb_w, h = fb_h;
+    if (gfx->hw && (src = gfx->grab(&w, &h)) == NULL) { fprintf(stderr, "[shot] the window picture could not be read; no screenshot\n"); return; }
+    shot_mkdir("screenshots");   /* there already, or made now; a failure shows when the file is opened */
+    time_t t = time(NULL); struct tm *tm = localtime(&t);
+    char stamp[32] = "now", path[96]; int got = 0;
+    if (tm) strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", tm);
+    for (int n = 1; n < 100 && !got; n++) {   /* two in one second: -2, -3 ...; "x": a name another game took meanwhile is not */
+        if (n == 1) snprintf(path, sizeof path, "screenshots/" GAME_ID "-%s.png", stamp);   /* written over */
+        else snprintf(path, sizeof path, "screenshots/" GAME_ID "-%s-%d.png", stamp, n);
+        FILE *f = fopen(path, "wbx");
+        if (f) { fclose(f); got = 1; }
+    }
+    if (got && png_write(path, src, w, h)) fprintf(stderr, "[shot] saved %s\n", path);
+    else { if (got) remove(path); fprintf(stderr, "[shot] could not save a screenshot in the screenshots folder\n"); }
+}
+static int key_is_button(int k) {   /* a console button has key k: the screenshot key then stays off (an older file may give F12 to one) */
+    for (int b = 0; b < 16; b++) for (int j = 0; j < MAXKEYS && keymap[b][j]; j++) if (keymap[b][j] == k) return 1;
+    for (int i = 0; i < HOT_COUNT; i++) if (i != HOT_SHOT && hotkeys[i] == k) return 1;   /* nor another display key */
+    return k == key_turbo || k == key_menu;
 }
 
 #include "host_menu.h"   /* the in-game menu: menu_run */
@@ -1102,7 +1154,11 @@ void host_frame(void) {
     /* a shot frame is always presented, once: fb then holds this frame even in fast-forward (a second present could
        follow a match step to a new scale and show the picture rebuilt from the console's) */
     int due = !turbo || (++skip & 7) == 0;   /* fast-forward shows every 8th frame */
-    if (shot || due) present();
+    int user_shot = shot_want || (shot_key_at && frame_no == shot_key_at); shot_want = 0;
+    want_grab = user_shot && gfx->hw;   /* the picture of this very present: a second one could be rebuilt (scale = match) */
+    if (shot || due || user_shot) present();
+    want_grab = 0;
+    if (user_shot) user_screenshot();
     if (shot) {
         char name[64]; snprintf(name, sizeof name, "shot_%05u.png", frame_no);
         save_png(name);

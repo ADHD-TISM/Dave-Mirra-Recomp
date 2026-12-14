@@ -152,6 +152,7 @@ static int run(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ramdump") && i + 1 < argc) { void host_set_ramdump(const char *); host_set_ramdump(argv[++i]); }
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc) { void host_add_poke(const char *); host_add_poke(argv[++i]); }
         else if (!strcmp(argv[i], "--menu-at") && i + 1 < argc) { void host_set_menu_test(const char *); host_set_menu_test(argv[++i]); }   /* test aid: FRAME:KEYS, see host_menu.h */
+        else if (!strcmp(argv[i], "--shot-key-at") && i + 1 < argc) { void host_set_shot_key_at(const char *); host_set_shot_key_at(argv[++i]); }   /* test aid: the screenshot key at FRAME */
         else if (!strcmp(argv[i], "--crash-at") && i + 1 < argc) { void crash_set_test(const char *); crash_set_test(argv[++i]); }   /* test aid: FRAME[:null|stack|abort], see crash.c */
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) host_set_script(argv[++i]);
         else if (!strcmp(argv[i], "--script-file") && i + 1 < argc) {   /* same, read from a file */

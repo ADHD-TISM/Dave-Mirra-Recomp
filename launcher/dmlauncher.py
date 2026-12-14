@@ -1804,6 +1804,7 @@ MAXKEYS = 4                                   # keys per pad button, as in the g
 HOTKEYS = [("fullscreen", "f11", "Key: fullscreen"), ("scale", "f6", "Key: internal resolution"),
            ("filter", "f7", "Key: picture filter"), ("aspect", "f8", "Key: aspect ratio"),
            ("fsr", "f9", "Key: FSR upscaler"), ("widescreen", "f10", "Key: widescreen"),
+           ("screenshot", "f12", "Key: screenshot"),   # saves the window's picture in the screenshots folder
            ("menu", "escape", "Key: in-game menu")]   # the menu while playing: display settings and Exit
 PSNAMES = "up right down left start select cross circle square triangle l1 r1 l2 r2 l3 r3 none".split()
 MOUSE_BUTTONS = [("mouse_left", "Mouse: left button", "cross"), ("mouse_right", "Mouse: right button", "triangle"),

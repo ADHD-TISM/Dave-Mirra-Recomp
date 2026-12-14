@@ -466,8 +466,8 @@ static int menu_wait_key(int page, int sel, const char **test) {
 static void menu_set_key(int bit, int k, const char *label) {
     if (!k) { snprintf(menu_note, sizeof menu_note, "%s: not changed.", label); return; }
     if (k > 0) {   /* keys the game keeps for itself */
-        static const char *const hot[6] = { "fullscreen", "resolution", "filter", "aspect", "FSR", "widescreen" };
-        for (int i = 0; i < 6; i++) if (menu_same_key(hotkeys[i], k)) {
+        static const char *const hot[HOT_COUNT] = { "fullscreen", "resolution", "filter", "aspect", "FSR", "widescreen", "screenshot" };
+        for (int i = 0; i < HOT_COUNT; i++) if (menu_same_key(hotkeys[i], k)) {
             snprintf(menu_note, sizeof menu_note, "%s is the %s key: not changed.", key_label(k), hot[i]); return;
         }
         if (menu_same_key(key_turbo, k)) { snprintf(menu_note, sizeof menu_note, "%s is the fast-forward key: not changed.", key_label(k)); return; }

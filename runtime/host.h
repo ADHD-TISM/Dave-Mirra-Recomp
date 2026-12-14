@@ -14,8 +14,9 @@ enum { HK_UP = 256, HK_DOWN, HK_LEFT, HK_RIGHT, HK_ENTER, HK_BACKSPACE, HK_TAB, 
        HK_NUMADD, HK_NUMSUB, HK_NUMMUL, HK_NUMDIV, HK_NUMDOT, HK_NUMENTER,
        HK_F1, HK_F2, HK_F3, HK_F4, HK_F5, HK_F6, HK_F7, HK_F8, HK_F9, HK_F10, HK_F11, HK_F12, HK_COUNT };
 
-/* Display actions on keys the player can choose (defaults F11, F6, F7, F8, F9, F10); Alt+Enter also does HOT_FULLSCREEN. */
-enum { HOT_FULLSCREEN, HOT_SCALE, HOT_FILTER, HOT_ASPECT, HOT_FSR, HOT_WIDE };
+/* Display actions on keys the player can choose (defaults F11, F6, F7, F8, F9, F10, F12); Alt+Enter also does
+   HOT_FULLSCREEN. HOT_SHOT saves a screenshot. */
+enum { HOT_FULLSCREEN, HOT_SCALE, HOT_FILTER, HOT_ASPECT, HOT_FSR, HOT_WIDE, HOT_SHOT, HOT_COUNT };
 
 /* A gamepad in the XInput layout. Sticks: +x is right, +y is up. */
 enum { HP_UP = 0x0001, HP_DOWN = 0x0002, HP_LEFT = 0x0004, HP_RIGHT = 0x0008, HP_START = 0x0010, HP_BACK = 0x0020,
