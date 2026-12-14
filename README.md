@@ -154,6 +154,7 @@ wider). `--set` takes only valid values.
 | `tap_hold` | `1` (default) a key tap shorter than a frame still counts, and each key press reaches the game for 4 frames at least, with 4 frames let go before the next (the game reads its pad only every second or third frame); `0` the keys go to the game exactly as they are held, as before | |
 | `volume` | `0` to `100` (percent) | in the menu while playing, in steps of 10 |
 | `player2` | `1` a second gamepad is player 2, `0` off | |
+| `log_level` | `normal`, or `verbose`: the log also gets every change of player 1's buttons and a timing line each second (about 1 MB an hour), for a bug report | |
 | `key_up` ... `key_r2` | up to four keys each, separated by commas: letters, digits, `up down left right enter backspace tab space lshift rshift lctrl rctrl lalt ralt comma period slash semicolon minus equals lbracket rbracket backslash quote grave escape insert delete home end pageup pagedown capslock f1`..`f12 num0`..`num9 numadd numsub nummul numdiv numdot numenter none` | |
 | `key_fast_forward` | one key | hold to fast-forward |
 | `key_fullscreen`, `key_scale`, `key_filter`, `key_aspect`, `key_fsr`, `key_widescreen` | one key each | defaults F11, F6, F7, F8, F9, F10; Alt+Enter also toggles fullscreen |

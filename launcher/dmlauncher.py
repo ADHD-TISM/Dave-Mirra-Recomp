@@ -1886,6 +1886,8 @@ SETTINGS = [
      "1 = a quick key tap always reaches the game (each press lasts 4 frames at least), 0 = keys exactly as held"),
     ("player2", "Gameplay", "Second gamepad is player 2", "bool", B01, "1",
      "1 = a second gamepad, when plugged in, is player 2"),
+    ("log_level", "Gameplay", "Log detail", "choice", ["normal", "verbose"], "normal",
+     "normal, or verbose = the log also gets every change of player 1's buttons and timing lines each second, for a bug report"),
 ]
 PADS = [("up", "up"), ("right", "right"), ("down", "down"), ("left", "left"), ("start", "start"), ("select", "back"),
         ("cross", "a"), ("circle", "b"), ("square", "x"), ("triangle", "y"), ("l1", "lb"), ("r1", "rb"),
