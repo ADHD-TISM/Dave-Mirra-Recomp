@@ -48,7 +48,7 @@ static VkPipelineLayout playout; static VkPipeline pipe_easu, pipe_rcas, pipe_fx
 /* FXAA (antialias = fxaa): one pass at the picture's size into aimg, which the blit or FSR then reads instead of the
    picture. It needs what FSR needs (fsr_ok) and its own pipeline. */
 static VkImage aimg; static VkDeviceMemory aimg_mem; static VkImageView aview; static VkFramebuffer afb; static int aimg_w, aimg_h, aimg_fail_w, aimg_fail_h;
-static VkImage fimg; static VkDeviceMemory fimg_mem; static VkImageView fview; static VkFramebuffer ffb; static int fimg_w, fimg_h;   /* EASU's output */
+static VkImage fimg; static VkDeviceMemory fimg_mem; static VkImageView fview; static VkFramebuffer ffb; static int fimg_w, fimg_h, fimg_fail_w, fimg_fail_h;   /* EASU's output */
 static VkImageView sview[MAX_IMAGES]; static VkFramebuffer sfb[MAX_IMAGES];                                                    /* RCAS draws into these */
 typedef struct { float in[2], out[2], origin[2], con; } FsrPush;
 _Static_assert(sizeof(FsrPush) == 28, "FSR push constant layout");
@@ -310,7 +310,7 @@ static int make_swapchain(int cw, int ch) {
 
 static void teardown(void) {
     if (vkc.dev) gvk_shutdown();
-    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); free_mid(); mid_fail_w = mid_fail_h = 0; free_aa(); aimg_fail_w = aimg_fail_h = 0; vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
+    if (vkc.dev) { vkDeviceWaitIdle(vkc.dev); free_picture(); free_fsr_target(); fimg_fail_w = fimg_fail_h = 0; free_mid(); mid_fail_w = mid_fail_h = 0; free_aa(); aimg_fail_w = aimg_fail_h = 0; vk_free_buffer(&rb, &rb_mem, &rb_map); destroy_swapchain(); }
     if (vkc.dev) {
         if (pipe_easu) vkDestroyPipeline(vkc.dev, pipe_easu, NULL);
         if (pipe_rcas) vkDestroyPipeline(vkc.dev, pipe_rcas, NULL);
@@ -623,11 +623,11 @@ static void vk_present(const GfxFrame *f) {
     int w = f->w < (int)sext.width ? f->w : (int)sext.width, h = f->h < (int)sext.height ? f->h : (int)sext.height;
     int x0 = ((int)sext.width - w) / 2, y0 = (int)sext.height - h - ((int)sext.height - h) / 2;
     int fsr = fsr_ok && f->upscale && f->w > f->fb_w && f->h > f->fb_h
-        && w == f->w && h == f->h;
-    if (fsr && (fimg_w != w || fimg_h != h) && !make_fsr_target(w, h)) {
-        free_fsr_target();
-        disable_fsr();
-        fsr = 0;
+        && w == f->w && h == f->h && !(w == fimg_fail_w && h == fimg_fail_h);   /* a size that failed is not tried every frame */
+    if (fsr && (fimg_w != w || fimg_h != h) && !make_fsr_target(w, h)) {   /* only this size goes without FSR: FXAA, which */
+        free_fsr_target();                                                 /* needs fsr_ok, and other sizes keep working */
+        fprintf(stderr, "[video] Vulkan: no room for the %dx%d FSR image; using the plain blit\n", w, h);
+        fimg_fail_w = w; fimg_fail_h = h; fsr = 0;
     }
     int kx = w >= pic_w ? w / pic_w : 1, ky = h >= pic_h ? h / pic_h : 1;   /* sharp bilinear: how many whole times the picture fits */
     int sbl = !fsr && f->filter == 2 && blit_linear && (kx > 1 || ky > 1)
