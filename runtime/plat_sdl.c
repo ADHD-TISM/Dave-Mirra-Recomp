@@ -97,6 +97,16 @@ int plat_vk_surface(void *instance, uint64_t *surface) {
     return 1;
 }
 void plat_set_title(const char *title) { SDL_SetWindowTitle(win, title); }
+int plat_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8) == 0; }
+#ifdef _WIN32
+int plat_stderr_is(const char *path) { (void)path; return 1; }   /* this front end on Windows: the file's own check is not made */
+#else
+#include <sys/stat.h>
+int plat_stderr_is(const char *path) {   /* the same file: same device and inode */
+    struct stat a, b;
+    return fstat(2, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+#endif
 /* Steam Deck Game Mode runs every app inside gamescope, which shows one fullscreen window: start in fullscreen there. */
 int plat_wants_fullscreen(void) { return getenv("SteamGamepadUI") != NULL || getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL; }
 /* the pointer is hidden in fullscreen, except while the in-game menu is open */

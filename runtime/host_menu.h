@@ -76,12 +76,12 @@ static const struct { int bit; const char *label, *name; } menu_ctl[16] = {
     { 10, "L1", "l1" }, { 11, "R1", "r1" }, { 8, "L2", "l2" }, { 9, "R2", "r2" }, { 1, "L3", "l3" }, { 2, "R3", "r3" },
     { 3, "Start", "start" }, { 0, "Select", "select" } };
 enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
-       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_COPYLOG, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
 #define MI_IS_CTL(i) ((i) >= MI_CTL0 && (i) < MI_CTL0 + 16)
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
                                                   "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
-                                                  "Default controls", "VSync" };   /* the controls rows: menu_ctl */
+                                                  "Default controls", "VSync", "Copy log" };   /* the controls rows: menu_ctl */
 /* a gamepad control as the menu shows it: always the PlayStation name, whatever pad is attached (the settings file keeps
    xnames, the Xbox-style spelling) */
 static const char *const menu_pad_names[] = { "none", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Start",
@@ -92,7 +92,7 @@ static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_BACK };   /* Undo first, as before VSync */
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_COPYLOG, MI_BACK };   /* Undo first, as before VSync */
 static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
                                   MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
                                   MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
@@ -134,6 +134,39 @@ static void menu_cards_scan(void) {
     }
 }
 int crash_open_folder(void);   /* crash.c: the game folder (logs, crash reports) in the file browser */
+/* Copy log: the end of this run's log (last-run.log in the game folder, which the launcher writes, and only when it is
+   this process's stderr), 1 MB at most from a line start, onto the clipboard for a bug report. -> 1 copied (*bytes),
+   0 no log file of this run, -1 empty, -2 could not copy */
+static int menu_copy_log(size_t *bytes) {
+    if (!plat_stderr_is("last-run.log")) return 0;   /* only this run's own log: an older one would go into a report unseen */
+    FILE *f = fopen("last-run.log", "rb");
+    if (!f) return 0;
+    const long cap = 1L << 20;
+    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (size < 0) { fclose(f); return -2; }
+    int cut = size > cap;
+    long from = cut ? size - cap - 1 : 0;   /* one byte more: is the cut at a line start? */
+    char *buf = malloc((size_t)(size - from) + 1);
+    size_t got = buf && fseek(f, from, SEEK_SET) == 0 ? fread(buf, 1, (size_t)(size - from), f) : 0;
+    fclose(f);
+    if (!buf) return -2;
+    for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';   /* a NUL would end the text early */
+    buf[got] = 0;
+    char *s = buf;
+    if (cut && got) {   /* start at a whole line: right after the cut if it is a line start, else after the next newline */
+        s = buf + 1;
+        if (buf[0] != '\n') {
+            char *nl = strchr(s, '\n');
+            if (nl) s = nl + 1;
+            else while (*s && ((unsigned char)*s & 0xc0) == 0x80) s++;   /* one long line: not mid-character */
+        }
+    }
+    if (!*s) { free(buf); return -1; }   /* nothing to copy: the clipboard is left as it is */
+    *bytes = strlen(s);
+    int ok = plat_clipboard_set(s);
+    free(buf);
+    return ok ? 1 : -2;
+}
 static const struct { double ratio; const char *name; } menu_wide[] = { { 0, "off" }, { 16.0 / 10, "16:10" }, { 16.0 / 9, "16:9" }, { 21.0 / 9, "21:9" },
                                                                         { 32.0 / 9, "32:9" } };   /* narrow to wide */
 #define NWIDE ((int)(sizeof menu_wide / sizeof *menu_wide))
@@ -643,6 +676,13 @@ static void menu_run(unsigned frame, const char *test) {
             if (sel == MI_LOGS) {   /* in fullscreen the folder opens behind the game; the menu stays open either way */
                 if (!test && !crash_open_folder()) fprintf(stderr, "[menu] could not open the game folder\n");
                 if (test) fprintf(stderr, "[menu] Open log folder (not opened in a test)\n");
+            }
+            if (sel == MI_COPYLOG) {   /* at most 56 characters (menu_draw) */
+                size_t bytes = 0; int r = test ? 0 : menu_copy_log(&bytes);   /* a test leaves the clipboard alone */
+                if (r == 1) snprintf(menu_note, sizeof menu_note, "Log copied (%u KB): paste it with Ctrl+V.", (unsigned)((bytes + 1023) / 1024));
+                else snprintf(menu_note, sizeof menu_note, "%s", test ? "Copy log (not copied in a test)." : r == 0 ? "No log of this run: start it from the launcher." :
+                              r == -1 ? "The log is empty." : "Could not copy the log.");
+                fprintf(stderr, "[menu] %s\n", menu_note);
             }
             if (sel == MI_REVERT || sel == MI_RESET) {
                 int n = menu_put(sel == MI_REVERT ? &opened : &menu_defaults);

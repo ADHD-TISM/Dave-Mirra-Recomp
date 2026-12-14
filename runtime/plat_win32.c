@@ -294,6 +294,34 @@ void plat_set_fullscreen(int on, int fs_w, int fs_h) {
     fs_on = on; cursor_update();
 }
 void plat_set_title(const char *title) { SetWindowTextA(wnd, title); }
+int plat_stderr_is(const char *path) {   /* the same file: same volume and file index */
+    BY_HANDLE_FILE_INFORMATION a, b;
+    HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
+    if (!e || e == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(e, &a)) return 0;
+    HANDLE f = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    int ok = GetFileInformationByHandle(f, &b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+             && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+    CloseHandle(f);
+    return ok;
+}
+int plat_clipboard_set(const char *utf8) {   /* as Unicode text, so a path with other letters comes out right */
+    int wn = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    if (wn <= 0) return 0;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (size_t)wn * sizeof(wchar_t));
+    if (!g) return 0;
+    wchar_t *w = GlobalLock(g);
+    if (!w) { GlobalFree(g); return 0; }
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, wn);
+    GlobalUnlock(g);
+    int open = 0;   /* clipboard history and other programs hold the clipboard for a moment after each change */
+    for (int k = 0; k < 5 && !(open = OpenClipboard(wnd)); k++) Sleep(10);
+    if (!open) { GlobalFree(g); return 0; }
+    int ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, g) != NULL;
+    CloseClipboard();
+    if (!ok) GlobalFree(g);   /* the clipboard owns it only once SetClipboardData took it */
+    return ok;
+}
 int plat_wants_fullscreen(void) { return 0; }
 
 /* DMRECOMP_WATCH_PID=<pid>: the launcher (one-folder build), which RecompLauncher's Close Game ends. When that process
