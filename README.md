@@ -89,10 +89,10 @@ it takes a .cue whose name has the serial in it (SLUS-01026, or SLUS-01347 for M
 
 Keys: arrows = d-pad, Z = Cross, X = Circle, A = Square, S = Triangle,
 Q/W = L1/R1, 1/3 = L2/R2, Enter = Start, Backspace = Select, Tab = fast-forward.
-An XInput gamepad also works. The mouse works too: the wheel steps up and down (hold left Shift to step left and right), left click is Cross (accept), right click is Triangle (back) and middle click is Start.
+Gamepads work too (see Controllers below for which); our own menus name their buttons as on a PlayStation pad (Cross, Circle, Select, L1), whatever pad is attached. The mouse works too: the wheel steps up and down (hold left Shift to step left and right), left click is Cross (accept), right click is Triangle (back) and middle click is Start.
 Every key and mouse button can be changed (see Settings; the launcher has a "Press a key..." button for each).
 
-Escape opens a menu while playing (on a gamepad: hold Back and Start; `pad_menu` changes that). The game stands still while it is open. Its first
+Escape opens a menu while playing (on player 1's gamepad: hold Select and Start: Back and Start on an Xbox pad, Share and Options on a DualShock 4, Create and Options on a DualSense; `pad_menu` changes that). The game stands still while it is open. Its first
 page changes the internal resolution, picture filter, aspect ratio, FSR, widescreen, fullscreen, volume and rumble, and
 has More... and Exit game. More... opens a second page (Triangle or Back returns to the first): Undo changes sets those
 settings back to what they were when the menu was opened; Reset to defaults gives them the values of a new settings file (Undo
@@ -160,7 +160,7 @@ wider). `--set` takes only valid values.
 | `key_menu` | one key | opens the menu while playing; default `escape` |
 | `pad_menu` | one gamepad control, or two joined by `+` that are held together, or `none` | opens the menu from player 1's gamepad; default `back+start`. Examples: `ls+rs` (both sticks pressed), `lb+rb`, `back`. The press that opens the menu does not reach the game; of two controls, the game can get the one that is pressed a moment before the other |
 | `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`, `wheel_up`, `wheel_down` | the pad button each presses: `up right down left start select cross circle square triangle l1 r1 l2 r2 l3 r3 none` | defaults cross, triangle, start, none, none, up, down |
-| `pad_up` ... `pad_r3` | a gamepad control: `a b x y lb rb lt rt start back ls rs up down left right none` | |
+| `pad_up` ... `pad_r3` | a gamepad control: `a b x y lb rb lt rt start back ls rs up down left right none` (the file uses Xbox names; the menu and the launcher show them as Cross, Circle, Square, Triangle, L1, R1, L2, R2, Start, Select, L3, R3) | |
 
 Command line: `--scale N`, `--fullscreen`, `--console-cpu`, and
 `--set name=value` for any setting. Hotkey changes are not written back to the
@@ -221,6 +221,10 @@ game starts; if it cannot be removed, the game is not started. The log then says
 players that are left, in the order they were plugged in. Xbox pads are always
 read through XInput, so none is counted twice. Without the DLL, only XInput pads
 are used, as before.
+
+PlayStation pads (DualShock 4, DualSense) should work but are untested: please
+tell us how yours works (Issues > New issue > Controller report). If a pad acts
+wrong when the game is started from Steam, turn off Steam Input for the game.
 
 `stick_deadzone` (percent, 0 to 50, default 0) is how far a stick can move from
 the centre and still read as centred. At 0 the stick values reach the game as
