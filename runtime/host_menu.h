@@ -76,12 +76,12 @@ static const struct { int bit; const char *label, *name; } menu_ctl[16] = {
     { 10, "L1", "l1" }, { 11, "R1", "r1" }, { 8, "L2", "l2" }, { 9, "R2", "r2" }, { 1, "L3", "l3" }, { 2, "R3", "r3" },
     { 3, "Start", "start" }, { 0, "Select", "select" } };
 enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
-       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_COPYLOG, MI_ABOUT, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_COPYLOG, MI_ABOUT, MI_MONITOR, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
 #define MI_IS_CTL(i) ((i) >= MI_CTL0 && (i) < MI_CTL0 + 16)
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
                                                   "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
-                                                  "Default controls", "VSync", "Copy log", "About" };   /* the controls rows: menu_ctl */
+                                                  "Default controls", "VSync", "Copy log", "About", "Monitor" };   /* the controls rows: menu_ctl */
 /* a gamepad control as the menu shows it: always the PlayStation name, whatever pad is attached (the settings file keeps
    xnames, the Xbox-style spelling) */
 static const char *const menu_pad_names[] = { "none", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Start",
@@ -92,7 +92,7 @@ static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_COPYLOG, MI_ABOUT, MI_BACK };   /* Undo first, as before VSync */
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_MONITOR, MI_CARD, MI_CONTROLS, MI_LOGS, MI_COPYLOG, MI_ABOUT, MI_BACK };   /* Undo first, as before VSync */
 static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
                                   MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
                                   MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
@@ -218,6 +218,13 @@ static const char *menu_value(int item, int ini) {
     case MI_VOLUME: { static char t[8]; snprintf(t, sizeof t, ini ? "%d" : "%d%%", g_volume); return t; }
     case MI_RUMBLE: return g_rumble ? (ini ? "1" : "on") : (ini ? "0" : "off");
     case MI_VSYNC: return g_vsync ? (ini ? "1" : "on") : (ini ? "0" : "off");
+    case MI_MONITOR: {   /* the name as the file has it; shown cut to 16 letters (the row's room) */
+        if (ini) return g_monitor;
+        static char t[24]; snprintf(t, sizeof t, "%.16s", g_monitor);
+        size_t k = strlen(t);
+        while (k > 0 && ((unsigned char)t[k] & 0xc0) == 0x80) t[--k] = 0;   /* not inside a character */
+        return t;
+    }
     case MI_CARD: {
         if (!menu_ncards) return "none";
         static char t[32]; snprintf(t, sizeof t, "card %d #%d", menu_cards[menu_card_at].slot + 1, menu_cards[menu_card_at].k);
@@ -235,17 +242,18 @@ static const char *menu_value(int item, int ini) {
 }
 static const char *const menu_ini[MI_COUNT] = { [MI_SCALE] = "scale", [MI_FILTER] = "filter", [MI_ASPECT] = "aspect", [MI_FSR] = "upscale",
                                                 [MI_WIDE] = "widescreen", [MI_FULL] = "fullscreen", [MI_VOLUME] = "volume", [MI_RUMBLE] = "rumble",
-                                                [MI_VSYNC] = "vsync" };
+                                                [MI_VSYNC] = "vsync", [MI_MONITOR] = "monitor" };
 
 /* Undo changes and Reset to defaults: the menu's own settings, as a set. Undo goes back to what they were when the menu
    was opened (also after a Reset); Reset gives the values a new settings file has (config_write_default). Settings the
    menu does not show are not touched. Each one that changes is applied as its own entry would and saved at once. */
-typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; int vsync; } MenuSet;
+typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; int vsync; char monitor[64]; } MenuSet;
 static void menu_get(MenuSet *s) {
     s->scale = g_gpu_scale; s->filter = g_filter; s->aspect = g_aspect; s->upscale = g_upscale; s->full = g_fullscreen;
     s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio; s->vsync = g_vsync;
+    snprintf(s->monitor, sizeof s->monitor, "%s", g_monitor);
 }
-static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0, 0 };
+static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0, 0, "auto" };
 /* the controls as a set, for Undo changes (to when the menu opened) and Default controls (keymap_def, padmap_def) */
 typedef struct { int keys[16][MAXKEYS], pad[16]; } MenuCtl;
 static void menu_ctl_get(MenuCtl *c) { memcpy(c->keys, keymap, sizeof keymap); memcpy(c->pad, padmap, sizeof padmap); }
@@ -281,6 +289,9 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MENU_PUT(volume, MI_VOLUME, g_volume = s->volume)
     MENU_PUT(rumble, MI_RUMBLE, g_rumble = s->rumble)
     MENU_PUT(vsync, MI_VSYNC, g_vsync = s->vsync)
+    if (strcmp(now.monitor, s->monitor)) {   /* a name typed into the file comes back as it was */
+        snprintf(g_monitor, sizeof g_monitor, "%s", s->monitor); config_store("monitor", g_monitor); n++;
+    }
     MENU_PUT(scale, MI_SCALE, (g_gpu_scale = s->scale, scale_apply()))   /* last: match goes by the window as fullscreen left it */
 #undef MENU_PUT
     if (n) show_settings();
@@ -313,6 +324,15 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
         g_volume = v < 0 ? 0 : v > 100 ? 100 : v; break;
     }
     case MI_RUMBLE: g_rumble = !g_rumble; break;
+    case MI_MONITOR: {   /* auto, primary, then the monitors found when the window opened; used from the next start */
+        int n = 2 + plat_monitor_count(), at = -1;
+        for (int i = 0; i < n && at < 0; i++) if (!_stricmp(g_monitor, i == 0 ? "auto" : i == 1 ? "primary" : plat_monitor_key(i - 2))) at = i;
+        at = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + dir + n) % n;   /* a name typed into the file: the list's first or last */
+        snprintf(g_monitor, sizeof g_monitor, "%s", at == 0 ? "auto" : at == 1 ? "primary" : plat_monitor_key(at - 2));
+        snprintf(menu_note, sizeof menu_note, "%s", plat_monitor_count() ? "The game opens on this monitor from its next start."
+                 : "Windows only: elsewhere the system places the window.");
+        break;
+    }
     case MI_VSYNC: g_vsync = !g_vsync; break;   /* the next frame's present picks it up (gfx_vk.c vk_pmode, plat_gl_vsync) */
     }
     show_settings();

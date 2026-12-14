@@ -437,6 +437,85 @@ void plat_gl_vsync(int on) {
     if (!gl_swap_interval || !gl_swap_interval(on ? 1 : 0)) fprintf(stderr, "[video] OpenGL: the swap interval could not be set\n");
     gl_vsync_now = on;   /* asked once either way */
 }
+/* Which monitor the window opens on (setting monitor, from Mat Hoffman 2 and BMX 2):
+     auto (the default): where Windows puts a new window, as before;
+     primary: the primary monitor;
+     anything else: the monitor of that exact name (the monitor's own name, e.g. "Dell AW3418DW"), then "Name#k" the
+     k-th of that name, then the first whose name contains it, ignoring case; the primary one when none is connected.
+   Windows' device names (\\.\DISPLAYn) change between boots; the monitor's own name does not. Fullscreen then takes
+   the monitor the window is on. */
+typedef struct { char name[64], key[72]; RECT work; int primary; } Mon;
+static Mon mons[16]; static int nmons;
+int plat_monitor_count(void) { return nmons; }
+const char *plat_monitor_key(int i) { return i >= 0 && i < nmons ? mons[i].key : ""; }
+static void mon_friendly_name(const char *dev, char *out, size_t n) {   /* the monitor's own name for \\.\DISPLAYn */
+    out[0] = 0;
+    static DISPLAYCONFIG_PATH_INFO paths[128]; static DISPLAYCONFIG_MODE_INFO modes[256];   /* when a window opens, one thread */
+    UINT32 np = 0, nm = 0; LONG rc = ERROR_INSUFFICIENT_BUFFER;
+    for (int tries = 0; tries < 3 && rc == ERROR_INSUFFICIENT_BUFFER; tries++) {   /* a dock or a monitor changing meanwhile */
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || !np || np > 128 || nm > 256) return;
+        rc = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, NULL);
+    }
+    if (rc != ERROR_SUCCESS) return;
+    for (UINT32 i = 0; i < np; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME s; memset(&s, 0, sizeof s);
+        s.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME; s.header.size = sizeof s;
+        s.header.adapterId = paths[i].sourceInfo.adapterId; s.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&s.header) != ERROR_SUCCESS) continue;
+        char sd[64] = ""; WideCharToMultiByte(CP_UTF8, 0, s.viewGdiDeviceName, -1, sd, sizeof sd, NULL, NULL);
+        if (_stricmp(sd, dev)) continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME t; memset(&t, 0, sizeof t);
+        t.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME; t.header.size = sizeof t;
+        t.header.adapterId = paths[i].targetInfo.adapterId; t.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&t.header) == ERROR_SUCCESS && t.monitorFriendlyDeviceName[0]) {
+            char full[256];
+            if (WideCharToMultiByte(CP_UTF8, 0, t.monitorFriendlyDeviceName, -1, full, sizeof full, NULL, NULL) > 0) {
+                size_t k = strlen(full);   /* cut to 56 bytes at a character boundary, so "Name#k" fits the setting's 63 */
+                if (k > 56) { k = 56; while (k > 0 && ((unsigned char)full[k] & 0xc0) == 0x80) k--; full[k] = 0; }
+                snprintf(out, n, "%s", full);
+            }
+        }
+        return;
+    }
+}
+static BOOL CALLBACK mon_cb(HMONITOR m, HDC d, LPRECT r, LPARAM p) {
+    (void)d; (void)r; (void)p;
+    MONITORINFOEXA mi; mi.cbSize = sizeof mi;
+    if (nmons >= 16 || !GetMonitorInfoA(m, (MONITORINFO *)&mi)) return TRUE;
+    Mon *o = &mons[nmons++];
+    mon_friendly_name(mi.szDevice, o->name, sizeof o->name);
+    if (!o->name[0]) snprintf(o->name, sizeof o->name, "%s", mi.szDevice);   /* no name from the monitor */
+    o->work = mi.rcWork; o->primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    return TRUE;
+}
+static int mon_contains(const char *hay, const char *needle) {   /* case ignored */
+    size_t n = strlen(needle);
+    for (; *hay; hay++) if (!_strnicmp(hay, needle, n)) return 1;
+    return 0;
+}
+static int mon_pick(void) {   /* -> the monitor to open on, or -1: where Windows puts it (auto) */
+    nmons = 0;
+    EnumDisplayMonitors(NULL, NULL, mon_cb, 0);
+    int prim = -1;
+    for (int i = 0; i < nmons; i++) {   /* the menu's key: "Name#k" for the k-th of a repeated name */
+        int k = 1;
+        for (int j = 0; j < i; j++) if (!_stricmp(mons[j].name, mons[i].name)) k++;
+        if (k == 1) snprintf(mons[i].key, sizeof mons[i].key, "%s", mons[i].name);
+        else snprintf(mons[i].key, sizeof mons[i].key, "%s#%d", mons[i].name, k);
+        if (mons[i].primary && prim < 0) prim = i;
+    }
+    static int said;
+    if (!said) { said = 1; for (int i = 0; i < nmons; i++) fprintf(stderr, "[video] monitor %d: %s%s\n", i + 1, mons[i].key, mons[i].primary ? " (primary)" : ""); }
+    if (!g_monitor[0] || !_stricmp(g_monitor, "auto") || !nmons) return -1;
+    if (!_stricmp(g_monitor, "primary")) return prim;
+    for (int i = 0; i < nmons; i++) if (!_stricmp(mons[i].key, g_monitor)) return i;   /* the name, or Name#k */
+    int hash = 0;
+    { const char *h = strrchr(g_monitor, '#'); hash = h && h[1] >= '1' && h[1] <= '9'; }
+    if (!hash) for (int i = 0; i < nmons; i++) if (mon_contains(mons[i].name, g_monitor)) return i;
+    static int warned;
+    if (!warned) { warned = 1; fprintf(stderr, "[video] monitor \"%s\" is not connected: the primary monitor is used\n", g_monitor); }
+    return prim;
+}
 int plat_surface_open(int kind, int w, int h, const char *title) {
     plat_surface_close();   /* a pixel format can be set on a window only once, so each attempt gets a new window */
     WNDCLASSA wc = { 0 };
@@ -446,8 +525,15 @@ int plat_surface_open(int kind, int w, int h, const char *title) {
     RECT r = { 0, 0, w, h };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     /* hidden until plat_surface_show: a failed attempt, or a backend that cannot use the surface, never flashes a window or takes the keyboard focus */
+    int mi = mon_pick(), x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+    if (mi >= 0) {   /* centred in the monitor's work area (its top-left corner when the window is larger) */
+        RECT a = mons[mi].work;
+        x = a.left + ((a.right - a.left) - (r.right - r.left)) / 2; y = a.top + ((a.bottom - a.top) - (r.bottom - r.top)) / 2;
+        if (x < a.left) x = a.left;
+        if (y < a.top) y = a.top;
+    }
     wnd = CreateWindowA("dmrecomp", title, WS_OVERLAPPEDWINDOW,
-                        CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
+                        x, y, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) { fprintf(stderr, "[video] cannot open a window\n"); return 0; }
     dc = GetDC(wnd);
     if (kind == PLAT_SURF_GL) {

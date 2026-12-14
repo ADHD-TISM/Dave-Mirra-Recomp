@@ -97,6 +97,8 @@ int plat_vk_surface(void *instance, uint64_t *surface) {
     return 1;
 }
 void plat_set_title(const char *title) { SDL_SetWindowTitle(win, title); }
+int plat_monitor_count(void) { return 0; }   /* the monitor setting is read on Windows only */
+const char *plat_monitor_key(int i) { (void)i; return ""; }
 int plat_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8) == 0; }
 #ifdef _WIN32
 int plat_stderr_is(const char *path) { (void)path; return 1; }   /* this front end on Windows: the file's own check is not made */

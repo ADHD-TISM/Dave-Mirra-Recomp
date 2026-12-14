@@ -56,6 +56,7 @@ static u16 pad_state[2] = { 0xffff, 0xffff };
 static u8 pad_axes[2][4] = { { 128, 128, 128, 128 }, { 128, 128, 128, 128 } };
 static int pad_found[2];      /* a gamepad is plugged in for this player */
 static int log_input;         /* DM_LOG_INPUT is set (a test aid): every change of player 1's buttons is printed */
+char g_monitor[64] = "auto";  /* monitor: auto, primary, or (part of) a monitor's own name; read when the window opens */
 static int log_verbose;       /* log_level = verbose: input changes and the timing lines of --stats too, for a bug report */
 static int test_nopad;        /* DMRECOMP_GFX_TEST has "nopad": gamepads, mouse buttons and keys are not read, so a scripted
                                  run cannot be disturbed by them. Keys too: a test window comes to the front when it opens,
@@ -215,6 +216,12 @@ int host_set_option(const char *name, const char *val) {
     }
     if (!_stricmp(name, "intro_seen")) { g_intro_seen = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "rumble")) { g_rumble = atoi(val) != 0; return 1; }
+    if (!_stricmp(name, "monitor")) {   /* any name up to 63 bytes, no control characters */
+        size_t n = strlen(val);
+        if (!n || n >= sizeof g_monitor) return 0;
+        for (size_t i = 0; i < n; i++) if ((unsigned char)val[i] < 32 || val[i] == 127) return 0;
+        memcpy(g_monitor, val, n + 1); return 1;
+    }
     if (!_stricmp(name, "log_level")) {
         int v = !_stricmp(val, "verbose") ? 1 : !_stricmp(val, "normal") ? 0 : -1;
         if (v < 0) return 0;
@@ -377,6 +384,9 @@ static void config_write_default(const char *path) {
                "# fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as\n"
                "# they are ready and can tear\n"
                "vsync = 0\n"
+               "# Which monitor the window opens on (Windows): auto = where Windows puts it, primary, or a monitor's own name\n"
+               "# such as Dell AW3418DW (any part of it; Name#2 for the second of two with one name). The log lists the names\n"
+               "monitor = auto\n"
                "# normal, or verbose = the log also gets every change of player 1's buttons and timing lines each second, for a bug report\n"
                "log_level = normal\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"

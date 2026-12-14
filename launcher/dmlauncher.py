@@ -1880,6 +1880,9 @@ SETTINGS = [
     ("fullscreen_size", "Video", "Fullscreen resolution", "combo", ["native", "1024x768", "1280x960", "1280x720",
                                                                      "1600x1200", "1920x1080", "2560x1440", "3840x2160"], "native",
      "Fullscreen resolution (WxH) or native = the desktop's own resolution"),
+    ("monitor", "Video", "Monitor (Windows)", "combo", ["auto", "primary"], "auto",
+     "Which monitor the window opens on (Windows): auto = where Windows puts it, primary, or a monitor's own name such as "
+     "Dell AW3418DW (any part of it; Name#2 for the second of two with one name). The game's log lists the names"),
     ("widescreen", "Video", "Widescreen (experimental)", "choice", ["off", "16:9", "16:10", "21:9", "32:9"], "off",
      "Widescreen (experimental): off, or the shape such as 16:9, 16:10, 21:9, 32:9. Shows more scenery at the sides in 3D scenes (F10 cycles)"),
     ("upscale", "Video", "Upscaler", "choice", ["off", "fsr"], "off",
@@ -1988,6 +1991,8 @@ def valid_setting(key, val):
         if len(parts) == 1:
             return parts[0] in PADNAMES
         return len(parts) == 2 and parts[0] != parts[1] and all(p in PADNAMES and p != "none" for p in parts)
+    if key == "monitor":                # any name the game takes: 1 to 63 bytes, no control characters
+        return 0 < len(val.encode("utf-8")) <= 63 and all(ord(c) >= 32 and ord(c) != 127 for c in val)
     if key == "skip_intro" and val in ("0", "1"):   # the names before config_version 3, which the game still takes
         return True
     if s[3] in ("choice", "bool"):

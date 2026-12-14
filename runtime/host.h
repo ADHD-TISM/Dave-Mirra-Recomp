@@ -67,6 +67,11 @@ int  plat_focused(void);            /* the window has the keyboard (it is the on
 int  plat_replace_file(const char *from, const char *to);
 int  plat_clipboard_set(const char *utf8);   /* the in-game menu's Copy log: text onto the clipboard; 1 = done */
 int  plat_stderr_is(const char *path);       /* 1 = this process's stderr is that file (Copy log: this run's own log) */
+/* The monitor the window opens on (setting monitor, g_monitor): the monitors found when the window was last opened, by
+   the menu's key for each ("Name", or "Name#k" for the k-th of a repeated name). None where the platform has no picker. */
+extern char g_monitor[64];
+int  plat_monitor_count(void);
+const char *plat_monitor_key(int i);
 int  plat_key(int code);            /* key held, or tapped since the last plat_pump; and the window has the keyboard */
 extern int g_tap_hold;              /* ini tap_hold: 1 a short key tap is kept (above, and held 4 frames); 0 keys as held */
 int  plat_pad(int n, HostPad *p);   /* gamepad n (0 or 1): fills p and returns 1 when it is connected */
