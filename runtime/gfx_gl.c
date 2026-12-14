@@ -338,9 +338,11 @@ static void gl_present(const GfxFrame *f) {
     if (f->upscale && fsr_present(f)) { glBindTexture(GL_TEXTURE_2D, gl_tex); grab_and_swap(cw, ch, f->grab); return; }
     int flt = f->filter ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, flt); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flt);
-    float qx = (float)w / (float)cw, qy = (float)h / (float)ch;
+    /* the picture's place in whole pixels, (cw - w) / 2 from the left and (ch - h) / 2 from the bottom, as FSR and Vulkan
+       place it: a quad of +-w/cw in the full window put its edges half a pixel off when the bars were an odd size */
+    glViewport((cw - w) / 2, (ch - h) / 2, w, h);
     if (f->filter != 2 || !sbl_use(fb_w, fb_h, w, h)) gls_use(gls_plain_program());
-    gls_quad(-qx, qy, qx, -qy, 0, 0, 1, 1);
+    gls_quad(-1, 1, 1, -1, 0, 0, 1, 1);
     glBindTexture(GL_TEXTURE_2D, gl_tex);   /* the next frame's picture is copied into gl_tex */
     grab_and_swap(cw, ch, f->grab);
 }

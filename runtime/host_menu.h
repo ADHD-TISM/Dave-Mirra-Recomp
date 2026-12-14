@@ -329,7 +329,10 @@ static int menu_row_at_pointer(int page, int *pmx, int *pmy) {
     if (!plat_mouse_pos(&mx, &my)) return -1;
     *pmx = mx; *pmy = my;
     if (!menu_place(&cw, &ch, &w, &h)) return -1;
-    int x = (int)((long long)(mx - (cw - w) / 2) * MENU_W / w), y = (int)((long long)(my - (ch - h) / 2) * MENU_H / h);
+    /* OpenGL and Vulkan put (ch - h) / 2 rows below the picture, so with an odd number of bar rows the extra one is above
+       it; the plain window puts (ch - h) / 2 rows above it */
+    int top_bar = gfx->hw ? ch - h - (ch - h) / 2 : (ch - h) / 2;
+    int x = (int)((long long)(mx - (cw - w) / 2) * MENU_W / w), y = (int)((long long)(my - top_bar) * MENU_H / h);
     const int top = MENU_ROW_Y(0) - MENU_BAR_UP;   /* the first highlight bar's top */
     if (x < MENU_PX + MENU_BAR_X || x >= MENU_PX + MENU_PW - MENU_BAR_X || y < top) return -1;
     int i = (y - top) / MENU_ROW_STEP;   /* a row on screen; menu_top rows are scrolled away above it */
