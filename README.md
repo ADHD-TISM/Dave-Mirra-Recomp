@@ -109,7 +109,8 @@ are refused. Left / Right step its gamepad control; a button that had the new co
 only a gamepad control. Default controls puts back the built-in keys and controls, and Undo changes covers controls too.
 More than one key per button is set in the launcher or the file. Open log folder shows
 the game folder (logs, crash reports) in the file browser; in fullscreen it opens behind the game. Copy log puts the
-end of this run's `last-run.log` (1 MB at most) on the clipboard, to paste into a bug report. What is
+end of this run's `last-run.log` (1 MB at most) on the clipboard, to paste into a bug report. About shows the version and
+the licences of the code the game uses (the full list: `THIRD_PARTY_LICENSES.md`). What is
 changed in the menu is written to `dmrecomp.ini`. The menu works with the mouse too: moving onto an entry chooses it, left click
 selects it, and right click steps a setting back one value (anywhere else it goes back a page, or closes the menu). In the menu the mouse
 buttons do only this; they go back to their game buttons once it is closed.

@@ -76,12 +76,12 @@ static const struct { int bit; const char *label, *name; } menu_ctl[16] = {
     { 10, "L1", "l1" }, { 11, "R1", "r1" }, { 8, "L2", "l2" }, { 9, "R2", "r2" }, { 1, "L3", "l3" }, { 2, "R3", "r3" },
     { 3, "Start", "start" }, { 0, "Select", "select" } };
 enum { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_REVERT, MI_RESET, MI_CARD,
-       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_COPYLOG, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
+       MI_LOGS, MI_EXIT, MI_MORE, MI_BACK, MI_CONTROLS, MI_CTL_DEF, MI_VSYNC, MI_COPYLOG, MI_ABOUT, MI_CTL0, MI_COUNT = MI_CTL0 + 16 };
 #define MI_IS_CTL(i) ((i) >= MI_CTL0 && (i) < MI_CTL0 + 16)
 static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution", "Picture filter", "Aspect ratio", "FSR upscaler",
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
                                                   "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
-                                                  "Default controls", "VSync", "Copy log" };   /* the controls rows: menu_ctl */
+                                                  "Default controls", "VSync", "Copy log", "About" };   /* the controls rows: menu_ctl */
 /* a gamepad control as the menu shows it: always the PlayStation name, whatever pad is attached (the settings file keeps
    xnames, the Xbox-style spelling) */
 static const char *const menu_pad_names[] = { "none", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Start",
@@ -92,14 +92,44 @@ static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
 static const int menu_page1[] = { MI_RESUME, MI_SCALE, MI_FILTER, MI_ASPECT, MI_FSR, MI_WIDE, MI_FULL, MI_VOLUME, MI_RUMBLE, MI_MORE, MI_EXIT };
-static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_COPYLOG, MI_BACK };   /* Undo first, as before VSync */
+static const int menu_page2[] = { MI_REVERT, MI_RESET, MI_VSYNC, MI_CARD, MI_CONTROLS, MI_LOGS, MI_COPYLOG, MI_ABOUT, MI_BACK };   /* Undo first, as before VSync */
 static const int menu_page3[] = { MI_CTL0, MI_CTL0 + 1, MI_CTL0 + 2, MI_CTL0 + 3, MI_CTL0 + 4, MI_CTL0 + 5, MI_CTL0 + 6, MI_CTL0 + 7,
                                   MI_CTL0 + 8, MI_CTL0 + 9, MI_CTL0 + 10, MI_CTL0 + 11, MI_CTL0 + 12, MI_CTL0 + 13, MI_CTL0 + 14,
                                   MI_CTL0 + 15, MI_CTL_DEF, MI_BACK };
-static const struct { const char *title; const int *item; int n, up, from; } menu_pages[3] = {   /* up: the page Back goes to, from: the entry there */
+static const int menu_page4[] = { MI_BACK };   /* About: the text is drawn under it (menu_about) */
+static const struct { const char *title; const int *item; int n, up, from; } menu_pages[4] = {   /* up: the page Back goes to, from: the entry there */
     { "GAME MENU", menu_page1, (int)(sizeof menu_page1 / sizeof *menu_page1), -1, 0 },
     { "MORE", menu_page2, (int)(sizeof menu_page2 / sizeof *menu_page2), 0, MI_MORE },
-    { "CONTROLS", menu_page3, (int)(sizeof menu_page3 / sizeof *menu_page3), 1, MI_CONTROLS } };
+    { "CONTROLS", menu_page3, (int)(sizeof menu_page3 / sizeof *menu_page3), 1, MI_CONTROLS },
+    { "ABOUT", menu_page4, 1, 1, MI_ABOUT } };
+#define MENU_ABOUT_PAGE 3
+/* the About page: the version, this program's licence and the third-party parts (THIRD_PARTY_LICENSES.md); NULL is
+   the version line. At most 56 characters a line. */
+extern char g_version[33];
+static const char *const menu_about[] = {
+    GAME_NAME,   /* 39 characters for Maximum Remix */
+    NULL,
+    "",
+    "This program's own code: MIT licence.",
+    "No game data is shipped: the game is built from",
+    "your own disc.",
+    "",
+    "Third-party code:",
+#ifdef _WIN32
+    "SDL 2 (SDL2.dll, gamepads): zlib licence",
+#else
+    "SDL 2 (window, sound, gamepads): zlib licence",
+#endif
+    "AMD FidelityFX Super Resolution 1: MIT, (c) 2021 AMD",
+    "Vulkan headers: MIT, (c) The Khronos Group",
+    "Achievements: Recomp Achievements, rcheevos, cJSON",
+#ifdef _WIN32
+    "MinGW-w64 runtime (built into the game)",
+#endif
+    "",
+    "The list with each licence: THIRD_PARTY_LICENSES.md",
+    "in the project's source (downloaded by the launcher).",
+};
 #define MENU_ROWS 11
 static int menu_top;   /* the first row shown of a page that scrolls (menu_draw keeps the chosen one in view) */
 
@@ -311,6 +341,12 @@ static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ nu
         if (menu_top > 0) menu_text(px + pw - 10, MENU_ROW_Y(0) - 2, 1, "^", 0x8fd0ff);   /* more above, at the box's edge */
         if (menu_top + MENU_ROWS < n) menu_text(px + pw - 10, MENU_ROW_Y(MENU_ROWS - 1) + 10, 1, "v", 0x8fd0ff);   /* more below */
     }
+    if (page == MENU_ABOUT_PAGE)   /* the text, under the Back row */
+        for (int k = 0; k < (int)(sizeof menu_about / sizeof *menu_about); k++) {
+            char ver[64]; snprintf(ver, sizeof ver, "Static recompilation, %s", g_version[0] ? g_version : "developer build");
+            const char *line = menu_about[k] ? menu_about[k] : ver;
+            menu_text(px + 24, MENU_ROW_Y(1) + 4 + k * 13, 1, line, !strcmp(line, "Third-party code:") ? 0x8fd0ff : 0xc0c8d0);
+        }
     for (int r = menu_top; r < n && r < menu_top + MENU_ROWS; r++) {
         int i = menu_pages[page].item[r], y = MENU_ROW_Y(r - menu_top);
         if (i == sel) menu_fill(px + MENU_BAR_X, y - MENU_BAR_UP, pw - 2 * MENU_BAR_X, MENU_BAR_H, 0x2a5db0);
@@ -620,6 +656,7 @@ static void menu_run(unsigned frame, const char *test) {
         int turn = -1, back = 0;
         if ((hit & (MB_CROSS | MB_START)) && sel == MI_MORE) turn = 1;
         if ((hit & (MB_CROSS | MB_START)) && sel == MI_CONTROLS) turn = 2;
+        if ((hit & (MB_CROSS | MB_START)) && sel == MI_ABOUT) turn = MENU_ABOUT_PAGE;
         if (page > 0 && ((hit & (MB_TRIANGLE | MB_SELECT)) || ((hit & (MB_CROSS | MB_START)) && sel == MI_BACK))) { turn = menu_pages[page].up; back = 1; }
         if (turn >= 0) {
             sel = back ? menu_pages[page].from : menu_pages[turn].item[0];
