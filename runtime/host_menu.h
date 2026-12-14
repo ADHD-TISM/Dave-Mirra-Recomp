@@ -82,6 +82,12 @@ static const char *const menu_names[MI_COUNT] = { "Resume", "Internal resolution
                                                   "Widescreen", "Fullscreen", "Volume", "Rumble", "Undo changes", "Reset to defaults",
                                                   "Card backup", "Open log folder", "Exit game", "More...", "Back", "Controls",
                                                   "Default controls", "VSync" };   /* the controls rows: menu_ctl */
+/* a gamepad control as the menu shows it: always the PlayStation name, whatever pad is attached (the settings file keeps
+   xnames, the Xbox-style spelling) */
+static const char *const menu_pad_names[] = { "none", "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Start",
+                                              "Select", "L3", "R3", "Up", "Down", "Left", "Right" };
+_Static_assert(sizeof menu_pad_names == sizeof xnames, "one shown name per gamepad control");
+static const char *pad_label(int k) { return menu_pad_names[k]; }
 static const char *menu_name(int i) { return MI_IS_CTL(i) ? menu_ctl[i - MI_CTL0].label : menu_names[i]; }
 /* Pages: the settings, the rest, the controls. Exit game stays the last entry of the first page (tools/golden.py reaches
    it with one Up from Resume); Triangle on a later page goes back one. A page longer than MENU_ROWS scrolls. */
@@ -159,7 +165,7 @@ static const char *menu_value(int item, int ini) {
         int bit = menu_ctl[item - MI_CTL0].bit;
         static char t[40];
         const char *k = !menu_key_opt(bit) ? "-" : keymap[bit][0] ? key_label(keymap[bit][0]) : "none";
-        snprintf(t, sizeof t, "%.9s%s  %s", k, keymap[bit][0] && keymap[bit][1] ? "+" : "", xnames[padmap[bit]]);
+        snprintf(t, sizeof t, "%.9s%s  %s", k, keymap[bit][0] && keymap[bit][1] ? "+" : "", pad_label(padmap[bit]));
         return t;
     }
     return "";
@@ -282,8 +288,8 @@ static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ nu
             snprintf(k, sizeof k, "%.9s%s", !menu_key_opt(bit) ? "-" : keymap[bit][0] ? key_label(keymap[bit][0]) : "none",
                      keymap[bit][0] && keymap[bit][1] ? "+" : "");
             u32 vc = i == sel ? 0xffffff : 0x8fd0ff;
-            menu_text(px + pw - 24 - 7 * 16 - (int)strlen(k) * 16, y, 2, k, vc);
-            menu_text(px + pw - 24 - (int)strlen(xnames[padmap[bit]]) * 16, y, 2, xnames[padmap[bit]], vc);
+            menu_text(px + pw - 24 - 9 * 16 - (int)strlen(k) * 16, y, 2, k, vc);   /* the pad column fits "Triangle" */
+            menu_text(px + pw - 24 - (int)strlen(pad_label(padmap[bit])) * 16, y, 2, pad_label(padmap[bit]), vc);
             continue;
         }
         const char *v = menu_value(i, 0);
@@ -306,9 +312,13 @@ static void menu_draw(int page, int sel) {   /* sel: the chosen entry (an MI_ nu
         menu_text(px + 24, py + ph - 24, 1, t, 0x8fd0ff);
     }
     else if (MI_IS_CTL(sel)) {   /* all its keys and its gamepad control (at most 56 characters) */
-        int bit = menu_ctl[sel - MI_CTL0].bit; char k[40], t[80];
-        if (menu_key_opt(bit)) { menu_keys_text(bit, k, sizeof k); snprintf(t, sizeof t, "Keys %.26s, pad %s. Cross: new key", k, xnames[padmap[bit]]); }
-        else snprintf(t, sizeof t, "No key setting; pad %s. Left / Right: change", xnames[padmap[bit]]);
+        int bit = menu_ctl[sel - MI_CTL0].bit; char k[64], t[96];
+        if (menu_key_opt(bit)) {   /* when all the keys need the room, the Cross hint and then the pad (the row shows it) give way */
+            menu_keys_text(bit, k, sizeof k); snprintf(t, sizeof t, "Keys %s, pad %s. Cross: new key", k, pad_label(padmap[bit]));
+            if (strlen(t) > 56) snprintf(t, sizeof t, "Keys %s, pad %s", k, pad_label(padmap[bit]));
+            if (strlen(t) > 56) snprintf(t, sizeof t, "Keys %.51s", k);   /* 4 keys of 9 letters: 42 */
+        }
+        else snprintf(t, sizeof t, "No key setting; pad %s. Left / Right: change", pad_label(padmap[bit]));
         menu_text(px + 24, py + ph - 24, 1, t, 0x8fd0ff);
     }
     else menu_text(px + 24, py + ph - 24, 1, "Changes are saved. More settings are in the launcher.", 0x6f7a88);
@@ -492,7 +502,7 @@ static void menu_step_pad(int bit, int dir, const char *label) {
                 padmap[b] = old; menu_store_pad(b);
                 for (int k = 0; k < 16; k++) if (menu_ctl[k].bit == b) swap = menu_ctl[k].label;
             }
-    if (swap) snprintf(menu_note, sizeof menu_note, "%s: pad %s; %s gets %s.", label, xnames[c], swap, xnames[old]);
+    if (swap) snprintf(menu_note, sizeof menu_note, "%s: pad %s; %s gets %s.", label, pad_label(c), swap, pad_label(old));
     else menu_note[0] = 0;
 }
 
