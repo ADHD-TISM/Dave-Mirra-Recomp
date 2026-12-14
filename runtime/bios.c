@@ -323,7 +323,7 @@ static int mc_finish_pending(const char *p) {
        push a backup out for nothing) */
     int b1 = file_state(a);
     if (b1 < 0 || (b1 && !mc_rotate(p)) || !file_move(nw, a, 1)) return 0;
-    fprintf(stderr, "[card] put the backup waiting in %s in place as %s\n", nw, a);
+    fprintf(stderr, "[card] put the backup waiting in %s in place as %s\n", log_path(nw), log_path(a));
     return 1;
 }
 /* Keep `cur` (the card file `p` as it is now) as p.bak1, the older ones moving down. Returns 2 when it is in .bak1,
@@ -351,7 +351,7 @@ static int mc_backup(void) {
     size_t n = f ? fread(cur, 1, MC_SIZE, f) : 0;
     if (f) fclose(f);
     if (n != MC_SIZE) {
-        if (!warned[mc_slot]) { warned[mc_slot] = 1; fprintf(stderr, "[card] cannot read %s to keep it first; the save waits\n", p); }
+        if (!warned[mc_slot]) { warned[mc_slot] = 1; fprintf(stderr, "[card] cannot read %s to keep it first; the save waits\n", log_path(p)); }
         return 0;
     }
     char a[300];
@@ -363,7 +363,7 @@ static int mc_backup(void) {
     int k = mc_keep(p, cur);
     if (k) {   /* safe on disk: the save can go ahead (a backup still waiting is put in place at the next run's save) */
         mc_backed_up[mc_slot] = 1;
-        fprintf(stderr, "[card] kept the card as it was in %s%s\n", a, k == 1 ? " (waiting as .bak1.new: a backup file could not be moved)" : "");
+        fprintf(stderr, "[card] kept the card as it was in %s%s\n", log_path(a), k == 1 ? " (waiting as .bak1.new: a backup file could not be moved)" : "");
         return 1;
     }
     /* the backups cannot take it (one is held open, an older one still waits): the card as it was gets a file of its
@@ -375,7 +375,7 @@ static int mc_backup(void) {
         if (ks < 0) break;
         if (ks == 0 && file_write_atomic(kept, cur, MC_SIZE)) {
             mc_backed_up[mc_slot] = 1;
-            fprintf(stderr, "[card] the backups could not be moved; kept the card as it was in %s\n", kept);
+            fprintf(stderr, "[card] the backups could not be moved; kept the card as it was in %s\n", log_path(kept));
             return 1;
         }
         if (ks == 0) break;   /* the write itself failed (a full disk): the save would fail as well */
@@ -412,12 +412,12 @@ int host_card_restore(int slot, int k) {
     static u8 want[MC_SIZE], cur[MC_SIZE];
     const char *p = g_memcard_path[slot];
     char a[300]; snprintf(a, sizeof a, "%s.bak%d", p, k);
-    if (!mc_read_image(a, want)) { fprintf(stderr, "[card] %s is not a card image; nothing restored\n", a); return 0; }
+    if (!mc_read_image(a, want)) { fprintf(stderr, "[card] %s is not a card image; nothing restored\n", log_path(a)); return 0; }
     /* the card there now: missing is fine; one that is there but cannot be read, or is not a card image, or a lookup
        that failed, is never replaced (it could not be kept first) */
     int have = file_state(p);
     if (have < 0 || (have && !mc_read_image(p, cur))) {
-        fprintf(stderr, "[card] %s cannot be read as a card image, so it cannot be kept first; nothing restored\n", p);
+        fprintf(stderr, "[card] %s cannot be read as a card image, so it cannot be kept first; nothing restored\n", log_path(p));
         return 0;
     }
     /* the chosen backup gets a copy of its own first: keeping the current card moves the backups down, and the oldest
@@ -438,18 +438,18 @@ int host_card_restore(int slot, int k) {
            file stays in use, so the restore waits for that */
         if (!(mc_finish_pending(p) && mc_read_image(a, b1) && memcmp(cur, b1, MC_SIZE) == 0) && (kept = mc_keep(p, cur)) != 2) {
             /* the copy stays: a rotation that began may have moved the chosen backup out already */
-            fprintf(stderr, "[card] could not keep %s as %s%s; nothing restored (backup %d is kept as %s)\n", p, a,
-                    kept == 1 ? " (it waits as .bak1.new: a backup file is in use)" : "", k, hold);
+            fprintf(stderr, "[card] could not keep %s as %s%s; nothing restored (backup %d is kept as %s)\n", log_path(p), log_path(a),
+                    kept == 1 ? " (it waits as .bak1.new: a backup file is in use)" : "", k, log_path(hold));
             return 0;
         }
     }
     if (!file_write_atomic(p, want, MC_SIZE)) {
-        fprintf(stderr, "[card] could not write %s; nothing restored (backup %d is kept as %s)\n", p, k, hold);
+        fprintf(stderr, "[card] could not write %s; nothing restored (backup %d is kept as %s)\n", log_path(p), k, log_path(hold));
         return 0;
     }
     remove(hold);
     mc_nosave[slot] = 1;   /* the game's own copy in memory must not be saved over it before it closes */
-    fprintf(stderr, "[card] %s restored from backup %d%s\n", p, k, have ? " (the card it replaced is now .bak1)" : "");
+    fprintf(stderr, "[card] %s restored from backup %d%s\n", log_path(p), k, have ? " (the card it replaced is now .bak1)" : "");
     return 1;
 }
 static void mc_save(void) {
@@ -457,7 +457,7 @@ static void mc_save(void) {
     static int warned[2];
     if (!mc_backup()) return;   /* the card as it was is not safe yet: not written over (said once by mc_backup) */
     if (!file_write_atomic(g_memcard_path[mc_slot], mc, MC_SIZE) && !warned[mc_slot]) {
-        warned[mc_slot] = 1; fprintf(stderr, "[card] cannot write %s: saves will not persist\n", g_memcard_path[mc_slot]);
+        warned[mc_slot] = 1; fprintf(stderr, "[card] cannot write %s: saves will not persist\n", log_path(g_memcard_path[mc_slot]));
     }
 }
 static void mc_format(void) {
@@ -483,13 +483,13 @@ static void mc_open_image(void) {
                 moved = file_move(g_memcard_path[mc_slot], bad, 0);   /* fails rather than replacing */
             }
             if (moved) {
-                fprintf(stderr, "[card] %s is not a 128 KB memory card image; kept as %s, started a blank card\n", g_memcard_path[mc_slot], bad);
+                fprintf(stderr, "[card] %s is not a 128 KB memory card image; kept as %s, started a blank card\n", log_path(g_memcard_path[mc_slot]), log_path(bad));
             } else {
-                fprintf(stderr, "[card] %s is not a 128 KB memory card image and could not be moved aside; card will not be saved\n", g_memcard_path[mc_slot]);
+                fprintf(stderr, "[card] %s is not a 128 KB memory card image and could not be moved aside; card will not be saved\n", log_path(g_memcard_path[mc_slot]));
                 mc_nosave[mc_slot] = 1;
             }
         } else if (errno != ENOENT) {   /* exists but cannot be read: do not replace what we could not look at */
-            fprintf(stderr, "[card] cannot read %s (error %d); card will not be saved\n", g_memcard_path[mc_slot], errno);
+            fprintf(stderr, "[card] cannot read %s (error %d); card will not be saved\n", log_path(g_memcard_path[mc_slot]), errno);
             mc_nosave[mc_slot] = 1;
         }
         mc_format();

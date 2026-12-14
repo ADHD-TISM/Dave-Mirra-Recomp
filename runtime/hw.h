@@ -102,6 +102,10 @@ extern int g_gte_prec_live;         /* gpu.c: that is happening now (the setting
 int  gte_prec_find(u32 xy, int *fx, int *fy);   /* -> 1 and eighths of a pixel; 0 never projected; -1 projected, fraction unusable */
 void gte_prec_tidy(void);           /* after a list that was not the 3D scene: empties the table if it has filled up */
 void gte_prec_block(u32 xy);        /* mem.c: a corner word the HUD part also uses gets no fraction in the 3D part */
+/* logpriv.c: the user's profile folder written as %USERPROFILE% / $HOME in the log and in Copy log */
+void log_private_init(void);
+size_t log_redact(const char *in, char *out, size_t cap);
+const char *log_path(const char *p);
 
 /* module dispatch */
 psx_fn psx_lookup(u32 addr);

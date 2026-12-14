@@ -21,7 +21,7 @@ static void config_store(const char *name, const char *val) {
     char tmp[530]; snprintf(tmp, sizeof tmp, "%s.new", config_path);
     errno = 0;
     FILE *in = fopen(config_path, "r");
-    if (!in && errno != ENOENT) { fprintf(stderr, "[menu] could not read %s; %s is not saved\n", config_path, name); return; }
+    if (!in && errno != ENOENT) { fprintf(stderr, "[menu] could not read %s; %s is not saved\n", log_path(config_path), name); return; }
     FILE *out = fopen(tmp, "w");
     if (!out) { if (in) fclose(in); return; }
     char line[512]; int done = 0, line_start = 1, ends_nl = 1;
@@ -49,7 +49,7 @@ static void config_store(const char *name, const char *val) {
     if (in) fclose(in);
     if (fclose(out) != 0 || bad || !plat_replace_file(tmp, config_path)) {   /* a full disk, a read error: the old file stays */
         remove(tmp);
-        fprintf(stderr, "[menu] could not write %s; %s is not saved\n", config_path, name);
+        fprintf(stderr, "[menu] could not write %s; %s is not saved\n", log_path(config_path), name);
     }
 }
 
@@ -171,7 +171,7 @@ static int menu_copy_log(size_t *bytes) {
     if (!plat_stderr_is("last-run.log")) return 0;   /* only this run's own log: an older one would go into a report unseen */
     FILE *f = fopen("last-run.log", "rb");
     if (!f) return 0;
-    const long cap = 1L << 20;
+    const long cap = 1L << 20, cap_bytes_max = cap;
     long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     if (size < 0) { fclose(f); return -2; }
     int cut = size > cap;
@@ -192,9 +192,24 @@ static int menu_copy_log(size_t *bytes) {
         }
     }
     if (!*s) { free(buf); return -1; }   /* nothing to copy: the clipboard is left as it is */
-    *bytes = strlen(s);
-    int ok = plat_clipboard_set(s);
+    /* the user's folder as %USERPROFILE% / $HOME (logpriv.c), also in lines written before it was replaced or by the
+       launcher; the tag can be longer than the folder, so the text is cut back to 1 MB from a line start */
+    size_t rcap = strlen(s) * 2 + 64;
+    char *red = malloc(rcap);
+    if (!red) { free(buf); return -2; }
+    size_t rn = log_redact(s, red, rcap);
     free(buf);
+    char *t = red;
+    if (rn > (size_t)cap_bytes_max) {
+        t = red + (rn - (size_t)cap_bytes_max);
+        char *nl = strchr(t, '\n');
+        t = nl ? nl + 1 : t;
+        while (*t && ((unsigned char)*t & 0xc0) == 0x80) t++;   /* not mid-character */
+    }
+    if (!*t) { free(red); return -1; }
+    *bytes = strlen(t);
+    int ok = plat_clipboard_set(t);
+    free(red);
     return ok ? 1 : -2;
 }
 static const struct { double ratio; const char *name; } menu_wide[] = { { 0, "off" }, { 16.0 / 10, "16:10" }, { 16.0 / 9, "16:9" }, { 21.0 / 9, "21:9" },

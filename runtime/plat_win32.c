@@ -11,6 +11,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include "vulkan/vulkan.h"
 #include "host.h"
+const char *log_path(const char *p);   /* logpriv.c: the user's folder as %USERPROFILE% in a log line */
 
 static HWND wnd;
 static HDC dc;
@@ -101,7 +102,7 @@ static void sdl_load(void) {
         "SDL_GameControllerGetAxis", "SDL_GameControllerUpdate", "SDL_GameControllerRumble", "SDL_GameControllerName", "SDL_FlushEvents" };
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         if (!(f[i] = (void *)GetProcAddress(m, names[i]))) {   /* older than SDL 2.0.12 */
-            fprintf(stderr, "[pad] %s has no %s (SDL 2.0.12 or later is needed); PlayStation and other pads are not used\n", path, names[i]);
+            fprintf(stderr, "[pad] %s has no %s (SDL 2.0.12 or later is needed); PlayStation and other pads are not used\n", log_path(path), names[i]);
             FreeLibrary(m); return;
         }
     sdl.set_hint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");   /* read without the focus too, as XInput is */
@@ -110,7 +111,7 @@ static void sdl_load(void) {
     sdl.set_hint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");   /* by position (sdl_read): a Switch pad's B is Cross */
     if (sdl.init(0x2000 /* SDL_INIT_GAMECONTROLLER */) != 0) { fprintf(stderr, "[pad] SDL2 could not start its gamepad support\n"); return; }
     sdl_on = 1;
-    fprintf(stderr, "[pad] SDL2 loaded from %s: PlayStation, Switch and other gamepads can be used\n", path);
+    fprintf(stderr, "[pad] SDL2 loaded from %s: PlayStation, Switch and other gamepads can be used\n", log_path(path));
 }
 static void sdl_scan(void) {   /* open pads that came in, drop pads that went */
     sdl.update();

@@ -124,6 +124,7 @@ static const char *find_image(void) {
 }
 
 static int run(int argc, char **argv) {
+    log_private_init();   /* before the first log line: the user's folder is written as %USERPROFILE% / $HOME */
     const char *img = NULL;
     int fs_given = 0;   /* a fullscreen choice on the command line */
 #if defined(_WIN32) && !defined(DM_SDL)

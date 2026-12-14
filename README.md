@@ -373,7 +373,9 @@ that is dropped is reported at once on a `[card]` line. The
 `[exit]` report was checked on Windows only, not yet on Linux with the game.
 
 An early line of the log names the version the game was built from (the launcher passes it as `DMRECOMP_VERSION`), and
-the window title shows it too; a game built from a developer copy says "developer build".
+the window title shows it too; a game built from a developer copy says "developer build". In the log's path lines and in what Copy log
+puts on the clipboard, your user folder is written as `%USERPROFILE%` (Linux: `$HOME`), so a pasted log does not show
+your user name.
 
 Started from the launcher (its window, or `dmlauncher.py play`), the game's messages
 are kept in `last-run.log` in the game folder (`game/dmbmx` or `game/maxremix`), and
