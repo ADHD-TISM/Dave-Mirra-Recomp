@@ -175,8 +175,10 @@ static void write_dump(void) {
     HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
     MINIDUMP_EXCEPTION_INFORMATION mei = { crash_tid, crash_ep, FALSE };
+    /* small: thread stacks, registers and the module list, without the modules' data (the guest's memory and the
+       pictures were most of the 15 to 30 MB); the report stays on this PC, nothing is sent anywhere */
     dump(GetCurrentProcess(), GetCurrentProcessId(), f,
-         (MINIDUMP_TYPE)(MiniDumpWithDataSegs | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules), &mei, NULL, NULL);
+         (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules), &mei, NULL, NULL);
     CloseHandle(f);
 }
 

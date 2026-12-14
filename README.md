@@ -379,7 +379,7 @@ with a bug report.
 
 When the game crashes, it makes a folder `crash-YYYYMMDD-HHMMSS` in the game folder with `crash.txt` (the error, where
 it happened, with the `addr2line` command that names the function, and where the game itself stood), `dmrecomp.dmp`
-(a minidump for a debugger, Windows only, about 15 to 30 MB), and copies of `dmrecomp.ini` and `last-run.log`. On
+(a small minidump for a debugger, Windows only: thread stacks and the module list, about 0.2 MB, up to 17 MB after a stack overflow; it stays on this PC), and copies of `dmrecomp.ini` and `last-run.log`. On
 Windows a box then says where the folder is and offers to open it; the game ends with exit code 1. Send that folder
 with a bug report. With `DMRECOMP_GFX_TEST` set there is no box. On Linux the folder is written (with a host
 backtrace instead of a dump) and the system's own crash handling follows; that path is not tested yet.
