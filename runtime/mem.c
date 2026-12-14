@@ -39,6 +39,46 @@ extern int g_ws_kq, gpu_2d, gpu_3d;
 #define GAME_SKY_SLOT -1
 #endif
 
+#ifdef GAME_HUD_SLOT
+/* Vertex precision: the corner words of the polygons and lines the GPU draws in the list's HUD part are spoiled in
+   the GTE's table (gte_prec_block). The whole list is read as the GPU takes it (gpu_write_gp0, gpu_cmd_len): one
+   stream across the nodes, so a command that goes on into the next node is read whole, an image upload's data is
+   passed over, and a command counts as HUD when its last word is in the HUD part, as the GPU draws it then (hud). */
+int gpu_cmd_len(u32 w), gpu_gp0_idle(void);
+static struct { u32 w[12], pl_prev; int n, need, pl, pl_gou, pl_col, hud; u32 skip; } pb;
+static void pb_block(u32 v) { if (pb.hud) gte_prec_block(v); }
+static void prec_block_reset(void) { memset(&pb, 0, sizeof pb); }
+static void prec_block_word(u32 v) {
+    if (pb.skip) { pb.skip--; return; }
+    if (pb.pl) {   /* a polyline after its first segment: (colour) xy ... until the end word, which can stand anywhere */
+        if ((v & 0xf000f000u) == 0x50005000u) { pb.pl = 0; return; }
+        if (pb.pl_gou && pb.pl_col) { pb.pl_col = 0; return; }
+        pb_block(pb.pl_prev); pb_block(v); pb.pl_prev = v; pb.pl_col = pb.pl_gou;   /* the segment from the last corner */
+        return;
+    }
+    if (pb.n == 0) pb.need = gpu_cmd_len(v);
+    pb.w[pb.n++] = v;
+    if (pb.n < pb.need) return;
+    u32 op = pb.w[0] >> 24;
+    pb.n = 0;
+    if (op >= 0x20 && op < 0x40) {   /* polygon: colour, then per corner (colour) xy (uv) */
+        int n = op & 8 ? 4 : 3, tex = (op & 4) != 0, gou = (op & 0x10) != 0, k = 1;
+        for (int c = 0; c < n; c++) {
+            if (c > 0 && gou) k++;
+            pb_block(pb.w[k++]);
+            if (tex) k++;
+        }
+    } else if (op >= 0x40 && op < 0x60) {
+        pb_block(pb.w[1]); pb_block(pb.w[pb.need - 1]);   /* the line, or a polyline's first segment */
+        if (op & 8) { pb.pl = 1; pb.pl_gou = (op & 0x10) != 0; pb.pl_col = pb.pl_gou; pb.pl_prev = pb.w[pb.need - 1]; }   /* polyline: the rest follows */
+    } else if (op >= 0x60 && op < 0x80) {   /* a rectangle or sprite: its corner word */
+        pb_block(pb.w[1]);
+    } else if (op >= 0xa0 && op < 0xc0) {   /* an upload: its pixels follow, two to a word */
+        u32 ww = ((pb.w[2] & 0xffff) - 1) % 1024 + 1, hh = ((pb.w[2] >> 16) - 1) % 512 + 1;
+        pb.skip = (ww * hh + 1) / 2;
+    }
+}
+#endif
 static void dma_run(int ch) {
     u32 a = madr[ch] & 0x1ffffcu, n, mode = (chcr[ch] >> 9) & 3, dir = chcr[ch] & 1;
     switch (ch) {
@@ -58,17 +98,23 @@ static void dma_run(int ch) {
 #ifdef GAME_HUD_SLOT
             /* Vertex precision (gte.c) is used only in a list that is the 3D scene, so a menu's text is never moved: the
                list's slots are counted first (only its links are read). In the scene, gpu_3d is 1 for the 3D slots and 2
-               for the flat part, where a polygon gets its fractions only when all its corners were projected (a model
-               the game put in front). */
+               for the flat part, which gets no fractions (gpu.c, cmd_polygon); the corner words used there get none in
+               the 3D slots either (prec_block_word), so a model on both sides of the border keeps its edges closed. */
             if (g_gte_prec_live) {
                 u32 b = a; int s = 0;
+                prec_block_reset();
                 for (int guard = 0; guard < 0x100000; guard++) {
                     u32 h = ram32(b);
                     if (!(h >> 24)) s++;
+                    pb.hud = s >= GAME_HUD_SLOT;   /* the HUD part: the corners drawn there get no fraction */
+                    for (u32 i = 0, c = h >> 24; i < c; i++) prec_block_word(ram32(b + 4 + 4 * i));
                     if (h & 0x800000) break;
                     b = h & 0x1ffffcu;
                 }
-                full = s >= GAME_HUD_SLOT;
+                /* a list that starts while the GPU is still in a command (an upload's pixels, a polyline) would be read
+                   wrongly, and one that ends inside a command leaves it to the next list: such a list gets no fractions
+                   at all, like a menu */
+                full = s >= GAME_HUD_SLOT && gpu_gp0_idle() && !pb.n && !pb.pl && !pb.skip;   /* and none left open at its end */
             }
 #endif
             for (int guard = 0; guard < 0x100000; guard++) {

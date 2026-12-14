@@ -742,7 +742,7 @@ static void cmd_polygon(void) {
         v[i].r = col & 0xff; v[i].g = (col >> 8) & 0xff; v[i].b = (col >> 16) & 0xff;
         v[i].x = (gpu_2d == 2 ? (s32)(s16)xy : sx11(xy)) + g.ox; v[i].y = sx11(xy >> 16) + g.oy; v[i].fx = v[i].fy = 0;
         pfx[i] = pfy[i] = 0; nw[i] = 0;
-        if (g_gte_prec_live && gpu_3d && gpu_2d != 2 && gte_prec_find(xy, &pfx[i], &pfy[i]) != 0) pn++;   /* present, usable or not */
+        if (g_gte_prec_live && gpu_3d == 1 && gte_prec_find(xy, &pfx[i], &pfy[i]) != 0) pn++;   /* present, usable or not */
         if (nearon) {
             NearVtx p;
             if (gte_near_find(xy, &p)) {
@@ -768,11 +768,11 @@ static void cmd_polygon(void) {
         } else v[i].u = v[i].v = 0;
     }
     /* vertex precision: in the 3D slots every corner found keeps its fraction (a shared word gets the same answer in
-       every polygon, so edges stay closed); in the flat part only a polygon whose corners were all projected, a model
-       the game put in front, so text is never moved. "Projected" counts a word whose fraction is unusable too (its
-       fraction stays 0), so the test depends on the words alone and neighbours agree. A corner the console projected
-       wrongly (near_clip.h) keeps none. */
-    if (pn && (gpu_3d == 1 || pn == n))
+       every polygon, so edges stay closed). The flat part (the HUD slots) keeps none, also for the models the game puts
+       there: a text whose corner words all match projections would move, and a model polygon with one corner not
+       projected would lose its fractions while its neighbour kept them, opening its shared edge. A corner the console
+       projected wrongly (near_clip.h) keeps none. */
+    if (pn)
         for (int i = 0; i < n; i++) if (!nw[i]) { v[i].fx = pfx[i]; v[i].fy = pfy[i]; }
     if (gpu_2d && projected < n) {   /* all corners projected: a 3D polygon the game put in front, squeezed already */
         int lo = v[0].x, hi = lo, wide = g.dx2 - g.dx1 + 1, mid = g.dx1 + wide / 2;
@@ -908,6 +908,8 @@ static int cmd_len(u32 w) {
     if (op >= 0xc0 && op < 0xe0) return 3;
     return 1;
 }
+int gpu_cmd_len(u32 w) { return cmd_len(w); }   /* mem.c: the HUD part's words, read as the GPU reads them */
+int gpu_gp0_idle(void) { return !fifo_n && !poly_line && !xfer_in.active; }   /* mem.c: the next word starts a command */
 
 static void exec_cmd(void) {
     { extern unsigned g_stat_prims; g_stat_prims++; }

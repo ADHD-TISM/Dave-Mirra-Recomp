@@ -278,6 +278,26 @@ int gte_prec_find(u32 word, int *out_x, int *out_y) {
     if (found) { *out_x = fx0; *out_y = fy0; }
     return found;
 }
+static void prec_spoil(u32 key) {   /* the word stays found, its fraction unusable (-1) */
+    u32 h = (key * 2654435761u) >> 17;
+    for (int i = 0; i < 8 && prec_tab[h].gen == prec_gen; i++, h = (h + 1) & (PREC_SLOTS - 1))
+        if (prec_tab[h].key == key) { prec_tab[h].bad = 1; return; }
+}
+/* mem.c: a corner word the HUD part of the list also uses. There it gets no fraction (gpu.c), so the 3D part must not
+   give it one either: a model whose faces lie on both sides of the slot border keeps its shared edges closed. Every
+   GTE row the word can be read back to is spoiled, as gte_prec_find reads it. */
+void gte_prec_block(u32 word) {
+    if (!prec_n) return;
+#ifdef GAME_VERTEX_Y_ADD
+    s32 yw = (s16)(word >> 16);
+    for (int k = 0; k < (1 << GAME_VERTEX_Y_SHIFT); k++) {
+        s32 y = yw * (1 << GAME_VERTEX_Y_SHIFT) - GAME_VERTEX_Y_ADD + k;
+        if (y >= -0x8000 && y <= 0x7fff) prec_spoil((word & 0xffffu) | ((u32)y << 16));
+    }
+#else
+    prec_spoil(word);
+#endif
+}
 static void prec_clear(void) {
     if (!prec_n) return;
     if (++prec_gen == 0) { memset(prec_tab, 0, sizeof prec_tab); prec_gen = 1; }   /* after 2^32 lists: no old entry may read as new */
