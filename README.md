@@ -368,6 +368,9 @@ calls, and each completion event as it was queued and delivered; a repeated
 that is dropped is reported at once on a `[card]` line. The
 `[exit]` report was checked on Windows only, not yet on Linux with the game.
 
+An early line of the log names the version the game was built from (the launcher passes it as `DMRECOMP_VERSION`), and
+the window title shows it too; a game built from a developer copy says "developer build".
+
 Started from the launcher (its window, or `dmlauncher.py play`), the game's messages
 are kept in `last-run.log` in the game folder (`game/dmbmx` or `game/maxremix`), and
 the run before in `previous-run.log`, so a report is still there after the game is

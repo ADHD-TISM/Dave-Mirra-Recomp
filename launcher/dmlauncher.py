@@ -291,7 +291,7 @@ class Paths:
         return shutil.which("python3") or "python3"
 
 
-PER_GAME = ("disc", "regen_key", "build_key", "build_watch")   # kept separately for each game
+PER_GAME = ("disc", "regen_key", "build_key", "build_watch", "build_tag", "build_tag_key")   # kept separately for each game
 
 
 class Config:
@@ -1639,6 +1639,28 @@ def build_key(P):
     return h.hexdigest()
 
 
+def record_build_tag(C, bk, cache_hit=False):
+    """build_tag: the project version the game's exe is a build of, for its log, window title and About page
+    (DMRECOMP_VERSION). Set when a new exe has replaced the old one, and when a build finds the game up to date (its
+    build_key then matches the installed project). A project that is not a release (main) gives none; on an up-to-date
+    check an unknown installed tag keeps the recorded one (an update that did not finish). build_tag_key is the
+    build_key it was recorded with: an older launcher that rebuilds the exe changes build_key only, and the tag is then
+    not used (version_for_game)."""
+    tag = C.get("tag")
+    if isinstance(tag, str) and re.fullmatch(r"v[0-9][0-9A-Za-z.\-]{0,30}", tag):
+        C.set("build_tag", tag)
+    elif not cache_hit or tag == "main":
+        C.set("build_tag", None)
+    C.set("build_tag_key", bk)
+
+
+def version_for_game(C):
+    """The version to pass as DMRECOMP_VERSION, or None."""
+    btag = C.get("build_tag")
+    ok = isinstance(btag, str) and btag and C.get("build_tag_key") is not None and C.get("build_tag_key") == C.get("build_key")
+    return btag if ok else None
+
+
 def built_ok(P, C):
     try:
         return os.path.isfile(P.exe) and generated_dir_ok(P) and C.get("build_key") == build_key(P)
@@ -1654,6 +1676,7 @@ def compile_game(P, C, log, progress=None):
     if not toolchain_ok(P):
         raise Fail("the build tools are not downloaded yet (Update tab)")
     if built_ok(P, C):
+        record_build_tag(C, C.get("build_key"), cache_hit=True)
         log("game is up to date")
         place_sdl_win(P, log)   # a game built before SDL2 came along gets it too
         return
@@ -1743,6 +1766,7 @@ def compile_game(P, C, log, progress=None):
         os.remove(tmp)
         raise Fail("%s is in use: close the game and build again" % EXE_FILE)
     bk = build_key(P)
+    record_build_tag(C, bk)   # the exe on disk is now a build of the installed project
     C.set("build_watch", bk if _source_watches(P) else None)   # this build can close itself when the launcher ends (play)
     C.set("build_key", bk)
     place_sdl_win(P, log)
@@ -2106,7 +2130,10 @@ def play(P, C, disc_path, log, extra=(), wait=False):
             pass
     watched = wait and (ONE_FOLDER or RUNNER) and WINDOWS and bool(C.get("build_watch")) and C.get("build_watch") == C.get("build_key")
     # never pass on a DMRECOMP_WATCH_PID this launcher was itself given: the game would watch a stranger
-    env = {k: v for k, v in os.environ.items() if k.upper() != "DMRECOMP_WATCH_PID"}
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("DMRECOMP_WATCH_PID", "DMRECOMP_VERSION")}
+    btag = version_for_game(C)   # the version the exe was built from (an older game ignores it); an inherited one never labels it
+    if btag:
+        env["DMRECOMP_VERSION"] = btag
     if watched:
         env["DMRECOMP_WATCH_PID"] = str(os.getpid())
     ident = None   # this run's log file (its id), taken before the start, to know it again under its names below

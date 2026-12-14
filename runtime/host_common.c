@@ -10,6 +10,7 @@
 #include "hw.h"
 #include "host.h"
 #include "game.h"   /* GAME_NAME: written into gen/ by tools/regen.py */
+extern char g_version[33];   /* host_init (version_read) */
 #include "gfx.h"
 #include "near_clip.h"
 
@@ -702,10 +703,10 @@ static int scale_step(int s, int dir) {
     return order[at];
 }
 static void show_settings(void) {
-    char t[160];
+    char t[224];
     int now = gpu_scale_now(), want = g_gpu_scale ? g_gpu_scale : g_gpu_match;   /* they differ when the picture could not be allocated */
     title_scale = now ? now : want;
-    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution%s, %s, %s%s",
+    snprintf(t, sizeof t, GAME_NAME " (static recomp%s%s) - %dx resolution%s, %s, %s%s", g_version[0] ? ", " : "", g_version,
              title_scale, g_gpu_scale ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
@@ -775,7 +776,18 @@ static void fb_room(size_t n) {   /* a failure ends the game, as the fixed 32 MB
     if (!fb) host_fatal("Not enough memory for a %zu-pixel picture.", n);
     fb_cap = n;
 }
+char g_version[33];   /* DMRECOMP_VERSION, the release this exe was built from (the launcher sets it); "" for a developer build */
+static void version_read(void) {   /* once, at start: printable ASCII, 32 characters at most, else none */
+    const char *v = getenv("DMRECOMP_VERSION");
+    size_t n = v ? strlen(v) : 0;
+    int ok = n > 0 && n < sizeof g_version;
+    for (size_t i = 0; ok && i < n; i++) ok = v[i] > 32 && v[i] < 127;
+    if (ok) memcpy(g_version, v, n + 1);
+    if (ok) fprintf(stderr, "[version] " GAME_NAME " static recomp, %s\n", g_version);
+    else fprintf(stderr, "[version] " GAME_NAME " static recomp, developer build (no usable DMRECOMP_VERSION)\n");
+}
 void host_init(void) {
+    version_read();
     plat_init();
     setvbuf(stdout, NULL, _IONBF, 0);   /* the game's own text (BIOS putchar, puts) must be in a log file even when the game is killed */
     { const char *tst = getenv("DMRECOMP_GFX_TEST"); test_nopad = tst && strstr(tst, "nopad"); }   /* read once, here */
