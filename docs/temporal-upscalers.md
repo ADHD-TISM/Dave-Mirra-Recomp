@@ -15,8 +15,8 @@ give a clean, stable picture, and the main gain of a temporal upscaler (drawing 
 |---|---|---|
 | Motion vectors | per pixel: where this surface was on screen last frame | per corner: this frame's place only (`gte.c` `rtp`). No corner identity across frames |
 | Depth | a depth buffer per pixel | none. The PS1 draws back to front from an ordering table. `SZ3` per corner exists and could be spread across a polygon |
-| Jitter | a different sub-pixel camera offset every frame | possible: an offset added to `OFX`/`OFY` in `rtp`, with the fractions `vertex_precision` already keeps |
-| Masks | the HUD and see-through surfaces marked (reactive mask) | the 3D part of the list is known (`gpu_3d` in `mem.c`), so a mask for the HUD is possible; semi-transparent 3D is not marked |
+| Jitter | a different sub-pixel camera offset every frame | possible, but not in `rtp` alone: the GTE also projects for menus, and whether a projection belongs to the 3D scene is known only later, when the drawing list is sent (`gpu_3d` in `mem.c`). So the offset would go on the 3D polygons in `gpu.c`, at the fractions `vertex_precision` already keeps |
+| Masks | optional: FSR 2 runs without a reactive mask, which only helps with the HUD and see-through surfaces | the 3D slots of the list are known (`gpu_3d` in `mem.c`), but the HUD slots also hold 3D models the game puts in front (`gte.c`), so a mask from the slots alone would mark those too. Each polygon's semi-transparency bit is known when it is drawn (`semi` in `gpu.c`), so see-through surfaces could be marked |
 | Where it runs | FSR 2/3: compute shaders, Vulkan or D3D12 (FidelityFX SDK, MIT licence). DLSS: an NVIDIA RTX card and NVIDIA's binary library. XeSS: Intel's binary library, D3D12 or Vulkan | Vulkan backend (`gfx_vk.c`) and the GPU renderer (`gpu_vk.c`). The CPU rasteriser draws into memory and uploads the picture each frame |
 
 ## Why corner identity is the hard part
@@ -44,5 +44,5 @@ give a clean, stable picture, and the main gain of a temporal upscaler (drawing 
 1. Recompiler: pass the source address of each corner load; key corners by address and draw order.
 2. `rtp`: keep last frame's projection by that key; give motion per corner.
 3. Renderer: interpolate motion and `SZ` per pixel in the 3D part of the list only.
-4. Jitter `OFX`/`OFY` per frame in the 3D part only.
+4. Jitter per frame on the 3D polygons in `gpu.c` (the 3D slots, `gpu_3d`), not on `OFX`/`OFY` in `rtp`: menus project through the GTE too, and only the drawing list tells the 3D scene apart.
 5. FSR 2 in the Vulkan backend first: it is open source.
