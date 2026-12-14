@@ -1807,6 +1807,22 @@ def key_name_from_tk(keysym):
         return keysym.upper()
     return TK_KEYS.get(keysym)
 PADNAMES = "a b x y lb rb lt rt start back ls rs up down left right none".split()
+# the same gamepad controls as the settings window shows them: always the PlayStation names, whatever pad is attached
+# (the file keeps PADNAMES)
+PAD_SHOWN = dict(zip(PADNAMES, "Cross Circle Square Triangle L1 R1 L2 R2 Start Select L3 R3 Up Down Left Right none".split()))
+PAD_FROM_SHOWN = {v: k for k, v in PAD_SHOWN.items()}
+
+
+def pad_shown(val):
+    """'back+start' -> 'Select+Start'; a value that is not a gamepad control is shown as it is."""
+    parts = [p.strip().lower() for p in val.split("+")]
+    return "+".join(PAD_SHOWN[p] for p in parts) if all(p in PAD_SHOWN for p in parts) else val
+
+
+def pad_from_shown(text):
+    """'Select+Start' -> 'back+start' (pad_shown backwards); anything else as it is."""
+    parts = text.split("+")
+    return "+".join(PAD_FROM_SHOWN[p] for p in parts) if all(p in PAD_FROM_SHOWN for p in parts) else text
 B01 = ["0", "1"]
 
 # (key, tab, label, kind, choices, default, comment)
@@ -3094,6 +3110,18 @@ def gui(root_dir, pinned=False, notice=None):
         field = None                    # the part that is typed in, when the widget is more than that
         if sc and sc[3] == "bool":
             w = ttk.Checkbutton(parent, variable=var, onvalue="1", offvalue="0")
+        elif sc and sc[3] == "choice" and key.startswith("pad_"):   # shown with PlayStation names, saved as the file spells them
+            shown = tk.StringVar(value=pad_shown(var.get()))
+            w = ttk.Combobox(parent, textvariable=shown, values=[pad_shown(c) for c in sc[4]], state="readonly", width=14)
+            def follow(a, b, conv):     # each name follows the other; it stops once they agree
+                return b.trace_add("write", lambda *_a: a.get() != conv(b.get()) and a.set(conv(b.get())))
+            tids = [(shown, follow(var, shown, pad_from_shown)), (var, follow(shown, var, pad_shown))]
+
+            def untrace(_e, t=tids):   # var outlives the box (All settings is rebuilt): both traces go with it
+                while t:
+                    v, tid = t.pop()
+                    v.trace_remove("write", tid)
+            w.bind("<Destroy>", untrace, add="+")
         elif sc and sc[3] == "choice":
             w = ttk.Combobox(parent, textvariable=var, values=sc[4], state="readonly", width=14)
         elif sc and sc[3] == "combo":

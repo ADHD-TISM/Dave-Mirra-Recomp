@@ -122,7 +122,7 @@ def driver(win, n=0):
     type_in("Key: in-game menu", "f1", True)                # a valid value again, so that the checks below see only their own field
     pump(1.0)
     check("Press a key: its window is gone", not [w for w in win.winfo_children() if isinstance(w, tk.Toplevel)])
-    pick("Pad: in-game menu", "ls+rs")
+    pick("Pad: in-game menu", "L3+R3")   # as the box shows it (PlayStation names); the file gets the Xbox-style spelling
     pump(1.0)
     check("the gamepad menu controls are saved", val("dmbmx", "pad_menu") == "ls+rs", repr(val("dmbmx", "pad_menu")))
     for k, v, want in (("volume", "55", True), ("volume", "101", False), ("volume", "x", False), ("pad_menu", "a+b", True),
