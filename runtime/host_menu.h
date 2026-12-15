@@ -237,9 +237,13 @@ static const char *menu_value(int item, int ini) {
     case MI_VSYNC: return g_vsync ? (ini ? "1" : "on") : (ini ? "0" : "off");
     case MI_MONITOR: {   /* the name as the file has it; shown cut to 16 letters (the row's room) */
         if (ini) return g_monitor;
-        static char t[24]; snprintf(t, sizeof t, "%.16s", g_monitor);
+        static char t[24];
+        const char *h = strrchr(g_monitor, '#');   /* "Name#2": the number stays when the name is cut */
+        size_t keep = h && strlen(h) <= 4 && strlen(g_monitor) > 16 ? 16 - strlen(h) : 16;
+        snprintf(t, sizeof t, "%.*s", (int)keep, g_monitor);
         size_t k = strlen(t);
-        while (k > 0 && ((unsigned char)t[k] & 0xc0) == 0x80) t[--k] = 0;   /* not inside a character */
+        while (k > 0 && ((unsigned char)g_monitor[k] & 0xc0) == 0x80) t[--k] = 0;   /* the cut is not inside a character */
+        if (keep < 16) snprintf(t + k, sizeof t - k, "%s", h);
         return t;
     }
     case MI_CARD: {

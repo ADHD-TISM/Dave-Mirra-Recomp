@@ -525,14 +525,16 @@ int plat_surface_open(int kind, int w, int h, const char *title) {
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     /* hidden until plat_surface_show: a failed attempt, or a backend that cannot use the surface, never flashes a window or takes the keyboard focus */
     int mi = mon_pick(), x = CW_USEDEFAULT, y = CW_USEDEFAULT;
-    if (mi >= 0) {   /* centred in the monitor's work area (its top-left corner when the window is larger) */
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    if (mi >= 0) {   /* centred in the monitor's work area, and no larger, so the window is on it (fullscreen takes the monitor
+                        the window is on) */
         RECT a = mons[mi].work;
-        x = a.left + ((a.right - a.left) - (r.right - r.left)) / 2; y = a.top + ((a.bottom - a.top) - (r.bottom - r.top)) / 2;
-        if (x < a.left) x = a.left;
-        if (y < a.top) y = a.top;
+        if (ww > a.right - a.left) ww = a.right - a.left;
+        if (wh > a.bottom - a.top) wh = a.bottom - a.top;
+        x = a.left + ((a.right - a.left) - ww) / 2; y = a.top + ((a.bottom - a.top) - wh) / 2;
     }
     wnd = CreateWindowA("dmrecomp", title, WS_OVERLAPPEDWINDOW,
-                        x, y, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
+                        x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) { fprintf(stderr, "[video] cannot open a window\n"); return 0; }
     dc = GetDC(wnd);
     if (kind == PLAT_SURF_GL) {

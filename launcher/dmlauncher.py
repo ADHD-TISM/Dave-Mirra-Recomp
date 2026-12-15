@@ -1996,7 +1996,7 @@ def valid_setting(key, val):
             return parts[0] in PADNAMES
         return len(parts) == 2 and parts[0] != parts[1] and all(p in PADNAMES and p != "none" for p in parts)
     if key == "monitor":                # any name the game takes: 1 to 63 bytes, no control characters
-        return 0 < len(val.encode("utf-8")) <= 63 and all(ord(c) >= 32 and ord(c) != 127 for c in val)
+        return 0 < len(val.encode("utf-8")) <= 63 and val.isprintable()   # no line breaks of any kind (U+2028 included)
     if key == "skip_intro" and val in ("0", "1"):   # the names before config_version 3, which the game still takes
         return True
     if s[3] in ("choice", "bool"):
