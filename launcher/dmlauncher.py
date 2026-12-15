@@ -815,9 +815,13 @@ def install_project(P, C, log, force=False, want=None):
     if not os.path.isfile(os.path.join(tmp, "tools", "recomp.py")):
         shutil.rmtree(tmp, ignore_errors=True)
         raise Fail("the downloaded project looks wrong (no tools/recomp.py)")
-    replace_dir(tmp, P.project)
-    os.remove(z)
+    C.set("tag", None)      # until the new project is in place: a stop in between must not leave the old tag on it
+    replace_dir(tmp, P.project)   # if this fails part way, no tag is shown ("not downloaded") until Update is run again
     C.set("tag", tag or "main")
+    try:
+        os.remove(z)
+    except OSError:             # the download stays behind; the project is installed either way
+        pass
     log("project installed: %s" % (tag or "main"))
     return tag or "main"
 
@@ -1649,8 +1653,8 @@ def record_build_tag(C, bk, cache_hit=False):
     tag = C.get("tag")
     if isinstance(tag, str) and re.fullmatch(r"v[0-9][0-9A-Za-z.\-]{0,30}", tag):
         C.set("build_tag", tag)
-    elif not cache_hit or tag == "main":
-        C.set("build_tag", None)
+    elif not (cache_hit and tag != "main" and C.get("build_tag_key") == bk):
+        C.set("build_tag", None)   # kept only when it was recorded for this very build
     C.set("build_tag_key", bk)
 
 
@@ -2788,7 +2792,7 @@ def cli(argv):
             print("game: %s" % dict((i, n) for i, n, _e in game_list(P)).get(P.gid, P.gid))
             for _k, label, ok, tab in status(P, C):
                 print("%s %s%s" % ("OK " if ok else "-- ", label, "" if ok else "   (%s tab)" % tab))
-            print("project version: %s" % C.get("tag", "none"))
+            print("project version: %s" % (C.get("tag") or "none"))
         elif what == "download":
             install_toolchain(P, log)
             install_project(P, C, log)
@@ -3412,9 +3416,9 @@ def gui(root_dir, pinned=False, notice=None):
                 ok_all = False
                 first_bad = first_bad or tab
         play_btn.configure(state="normal" if (ready_to_play(P, C) and not busy.is_set()) else "disabled")
-        ver.configure(text="project %s" % C.get("tag", "not downloaded"))
+        ver.configure(text="project %s" % (C.get("tag") or "not downloaded"))
         info.configure(text="Project: %s\nBuild tools: %s\nGame folder: %s" % (
-            C.get("tag", "not downloaded"), "installed" if toolchain_ok(P) else "not downloaded", P.game))
+            (C.get("tag") or "not downloaded"), "installed" if toolchain_ok(P) else "not downloaded", P.game))
         d = disc_var.get().strip()
         if d:
             try:
