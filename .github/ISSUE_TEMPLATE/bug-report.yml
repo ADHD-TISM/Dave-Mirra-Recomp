@@ -70,7 +70,7 @@ body:
       label: Log
       description: |
         In the game, open the menu and choose **Copy log**, then paste here. Or attach `last-run.log` from the game folder (`game/dmbmx` or `game/maxremix`). If the game closed by itself, attach `previous-run.log` too.
-        If the game crashed, attach its crash report from the game folder.
+        If the game crashed, put its crash report files from the game folder in a zip and attach that (GitHub refuses .dmp and .ini files). A crash dump holds folder names and pieces of the game's memory.
         Read it before posting and remove anything private.
       render: text
     validations:
