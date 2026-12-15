@@ -754,7 +754,8 @@ static void vk_present(const GfxFrame *f) {
     VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &rel[idx], .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &idx };
     r = vkQueuePresentKHR(vkc.queue, &pi);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) sc_dirty = 1;
-    if (want) {   /* --shot-window: wait for the copy, then keep the picture (0x00RRGGBB) */
+    if (want && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {   /* --shot-window: wait for the copy, then keep the picture (0x00RRGGBB);
+                                                                   not when the window did not show it */
         vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, UINT64_MAX);
         size_t n = (size_t)sext.width * sext.height;
         uint32_t *g = realloc(grab, n * 4);

@@ -1053,13 +1053,15 @@ static void user_screenshot(void) {   /* after a present made with want_grab set
     if (got && png_write(path, src, w, h)) fprintf(stderr, "[shot] saved %s\n", path);
     else { if (got) remove(path); fprintf(stderr, "[shot] could not save a screenshot in the screenshots folder\n"); }
 }
-static int key_is_button(int k) {   /* a console button has key k: the screenshot key then stays off (an older file may give F12 to one) */
-    for (int b = 0; b < 16; b++) for (int j = 0; j < MAXKEYS && keymap[b][j]; j++) if (keymap[b][j] == k) return 1;
-    for (int i = 0; i < HOT_COUNT; i++) if (i != HOT_SHOT && hotkeys[i] == k) return 1;   /* nor another display key */
-    return k == key_turbo || k == key_menu;
-}
 
 #include "host_menu.h"   /* the in-game menu: menu_run */
+/* a console button has key k: the screenshot key then stays off (an older file may give F12 to one). menu_same_key: on
+   Windows Enter and the number pad's Enter are one key to the system */
+static int key_is_button(int k) {
+    for (int b = 0; b < 16; b++) for (int j = 0; j < MAXKEYS && keymap[b][j]; j++) if (menu_same_key(keymap[b][j], k)) return 1;
+    for (int i = 0; i < HOT_COUNT; i++) if (i != HOT_SHOT && menu_same_key(hotkeys[i], k)) return 1;   /* nor another display key */
+    return menu_same_key(key_turbo, k) || menu_same_key(key_menu, k);
+}
 
 /* --ramdump f1,f2,..  : write ram_<frame>.bin at those frames
    --poke frame:addr:val[:size] : write guest memory at a frame (size 1/2/4, default 1) */

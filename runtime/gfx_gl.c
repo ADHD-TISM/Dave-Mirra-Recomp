@@ -314,9 +314,10 @@ static void grab_and_swap(int cw, int ch, int want) {
     if (want) {
         free(grab); grab = malloc((size_t)cw * ch * 4); grab_w = cw; grab_h = ch;
         if (grab) {
-            grab_ok = 1;
+            for (int k = 0; k < 16 && glGetError() != GL_NO_ERROR; k++) {}   /* earlier errors are not this read's */
             glReadBuffer(GL_BACK); glPixelStorei(GL_PACK_ALIGNMENT, 4);
             glReadPixels(0, 0, cw, ch, 0x80E1, GL_UNSIGNED_BYTE, grab);
+            grab_ok = glGetError() == GL_NO_ERROR;   /* a failed read leaves the buffer as it was: no picture then */
             for (int y = 0; y < ch / 2; y++) for (int x = 0; x < cw; x++) { u32 t = grab[y * cw + x]; grab[y * cw + x] = grab[(ch - 1 - y) * cw + x]; grab[(ch - 1 - y) * cw + x] = t; }
         }
     }
