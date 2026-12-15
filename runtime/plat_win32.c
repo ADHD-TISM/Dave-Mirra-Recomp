@@ -296,16 +296,13 @@ void plat_set_fullscreen(int on, int fs_w, int fs_h) {
     fs_on = on; cursor_update();
 }
 void plat_set_title(const char *title) { SetWindowTextA(wnd, title); }
-int plat_stderr_is(const char *path) {   /* the same file: same volume and file index */
+#include <io.h>
+int plat_stderr_same(FILE *f) {   /* the same file: same volume and file index, of the file already opened */
     BY_HANDLE_FILE_INFORMATION a, b;
-    HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
-    if (!e || e == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(e, &a)) return 0;
-    HANDLE f = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
-    int ok = GetFileInformationByHandle(f, &b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
-             && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
-    CloseHandle(f);
-    return ok;
+    HANDLE e = GetStdHandle(STD_ERROR_HANDLE), h = (HANDLE)_get_osfhandle(_fileno(f));
+    if (!e || e == INVALID_HANDLE_VALUE || h == INVALID_HANDLE_VALUE || _fileno(f) == 2) return 0;   /* 2: stderr was closed */
+    return GetFileInformationByHandle(e, &a) && GetFileInformationByHandle(h, &b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+           && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
 }
 int plat_clipboard_set(const char *utf8) {   /* as Unicode text, so a path with other letters comes out right */
     int wn = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);

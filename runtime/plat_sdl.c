@@ -101,12 +101,21 @@ int plat_monitor_count(void) { return 0; }   /* the monitor setting is read on W
 const char *plat_monitor_key(int i) { (void)i; return ""; }
 int plat_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8) == 0; }
 #ifdef _WIN32
-int plat_stderr_is(const char *path) { (void)path; return 1; }   /* this front end on Windows: the file's own check is not made */
+#include <windows.h>
+#include <io.h>
+#undef small   /* rpcndr.h (through windows.h) makes it a type: plat_pad_rumble below names a parameter so */
+int plat_stderr_same(FILE *f) {   /* the same file: same volume and file index, of the file already opened */
+    BY_HANDLE_FILE_INFORMATION a, b;
+    HANDLE e = GetStdHandle(STD_ERROR_HANDLE), h = (HANDLE)_get_osfhandle(_fileno(f));
+    if (!e || e == INVALID_HANDLE_VALUE || h == INVALID_HANDLE_VALUE || _fileno(f) == 2) return 0;   /* 2: stderr was closed */
+    return GetFileInformationByHandle(e, &a) && GetFileInformationByHandle(h, &b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+           && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+}
 #else
 #include <sys/stat.h>
-int plat_stderr_is(const char *path) {   /* the same file: same device and inode */
+int plat_stderr_same(FILE *f) {   /* the same file: same device and inode, of the file already opened */
     struct stat a, b;
-    return fstat(2, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    return fileno(f) != 2 && fstat(2, &a) == 0 && fstat(fileno(f), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;   /* 2: stderr was closed */
 }
 #endif
 /* Steam Deck Game Mode runs every app inside gamescope, which shows one fullscreen window: start in fullscreen there. */

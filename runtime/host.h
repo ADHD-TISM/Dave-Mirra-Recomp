@@ -4,6 +4,7 @@
 #ifndef HOST_H
 #define HOST_H
 #include <stdint.h>
+#include <stdio.h>
 
 /* Key codes: letters and digits are their upper-case ASCII value, the rest are these. */
 enum { HK_UP = 256, HK_DOWN, HK_LEFT, HK_RIGHT, HK_ENTER, HK_BACKSPACE, HK_TAB, HK_SPACE, HK_LSHIFT, HK_RSHIFT,
@@ -66,7 +67,7 @@ int  plat_focused(void);            /* the window has the keyboard (it is the on
 /* put the file "from" in the place of "to" in one step: there is no moment without "to". 1 when done. */
 int  plat_replace_file(const char *from, const char *to);
 int  plat_clipboard_set(const char *utf8);   /* the in-game menu's Copy log: text onto the clipboard; 1 = done */
-int  plat_stderr_is(const char *path);       /* 1 = this process's stderr is that file (Copy log: this run's own log) */
+int  plat_stderr_same(FILE *f);              /* 1 = this process's stderr is that opened file (Copy log: this run's own log) */
 int  plat_pad_source(int n);   /* after plat_pad(n) answered: which pad it read (XInput slot or SDL pad); a change is another pad */
 /* The monitor the window opens on (setting monitor, g_monitor): the monitors found when the window was last opened, by
    the menu's key for each ("Name", or "Name#k" for the k-th of a repeated name). None where the platform has no picker. */

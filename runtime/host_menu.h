@@ -168,9 +168,11 @@ int crash_open_folder(void);   /* crash.c: the game folder (logs, crash reports)
    this process's stderr), 1 MB at most from a line start, onto the clipboard for a bug report. -> 1 copied (*bytes),
    0 no log file of this run, -1 empty, -2 could not copy */
 static int menu_copy_log(size_t *bytes) {
-    if (!plat_stderr_is("last-run.log")) return 0;   /* only this run's own log: an older one would go into a report unseen */
+    struct stat st;   /* a plain file only: opening a pipe of that name could wait for ever */
+    if (stat("last-run.log", &st) != 0 || !S_ISREG(st.st_mode)) return 0;
     FILE *f = fopen("last-run.log", "rb");
     if (!f) return 0;
+    if (!plat_stderr_same(f)) { fclose(f); return 0; }   /* only this run's own log: an older one would go into a report unseen */
     const long cap = 1L << 20, cap_bytes_max = cap;
     long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     if (size < 0) { fclose(f); return -2; }
