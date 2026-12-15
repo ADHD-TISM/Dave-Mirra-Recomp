@@ -84,6 +84,7 @@ def main(argv):
     a = src.index('/* move a file; replace = 0 fails')
     b = src.index('static int mc_backed_up[2];')
     helpers = src[a:b].replace('__declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long flags);', '')
+    helpers = '#define log_path(p) (p)   /* runtime/logpriv.c: the log\'s user-folder replacement, not needed here */\n' + helpers
     work = tempfile.mkdtemp(prefix='cardtest-')
     try:
         c = os.path.join(work, 'cardtest.c')

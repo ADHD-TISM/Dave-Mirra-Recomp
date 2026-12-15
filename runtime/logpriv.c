@@ -89,7 +89,7 @@ size_t log_redact(const char *in, char *out, size_t cap) {
     char prev = 0;   /* the character before *in */
     while (*in && o + 1 < cap) {
         size_t used = 0;
-        for (int i = 0; i < npat && !used; i++) {
+        for (int i = 0; i < npat; i++) {   /* the longest folder that matches (a home linked to a longer one) */
             if (is_sep(pat[i][0]) && is_sep(prev)) continue;   /* inside a separator run: tried at its first one (linear) */
             size_t n = same(in, i);
             /* the folder itself or a path under it: the next character ends the name. A space and a
@@ -97,7 +97,7 @@ size_t log_redact(const char *in, char *out, size_t cap) {
                folder such as "/home/alice backup" reads "$HOME backup" (privacy first) */
             if (n && (in[n] == 0 || is_sep(in[n]) || in[n] == '"' || in[n] == '\'' || in[n] == ')' || in[n] == ' ' ||
                       in[n] == '.' || in[n] == '\n' || in[n] == '\r' || in[n] == ',' || in[n] == ';' ||
-                      in[n] == ':' || in[n] == '\t' || in[n] == ']' || in[n] == '>'))
+                      in[n] == ':' || in[n] == '\t' || in[n] == ']' || in[n] == '>') && n > used)
                 used = n;
         }
         if (used) {

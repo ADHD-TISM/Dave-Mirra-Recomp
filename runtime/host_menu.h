@@ -196,7 +196,7 @@ static int menu_copy_log(size_t *bytes) {
     if (!*s) { free(buf); return -1; }   /* nothing to copy: the clipboard is left as it is */
     /* the user's folder as %USERPROFILE% / $HOME (logpriv.c), also in lines written before it was replaced or by the
        launcher; the tag can be longer than the folder, so the text is cut back to 1 MB from a line start */
-    size_t rcap = strlen(s) * 2 + 64;
+    size_t rcap = strlen(s) * 7 + 64;   /* the tag (13 bytes) over the shortest folder logpriv.c takes (2 bytes, \\a) */
     char *red = malloc(rcap);
     if (!red) { free(buf); return -2; }
     size_t rn = log_redact(s, red, rcap);
@@ -204,8 +204,7 @@ static int menu_copy_log(size_t *bytes) {
     char *t = red;
     if (rn > (size_t)cap_bytes_max) {
         t = red + (rn - (size_t)cap_bytes_max);
-        char *nl = strchr(t, '\n');
-        t = nl ? nl + 1 : t;
+        if (t[-1] != '\n') { char *nl = strchr(t, '\n'); t = nl ? nl + 1 : t; }   /* a cut at a line start keeps that line */
         while (*t && ((unsigned char)*t & 0xc0) == 0x80) t++;   /* not mid-character */
     }
     if (!*t) { free(red); return -1; }
