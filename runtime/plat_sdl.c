@@ -263,7 +263,10 @@ int plat_key(int code) {
     return sc != SDL_SCANCODE_UNKNOWN && (int)sc < n && (st[sc] || (g_tap_hold && tapped[sc]));
 }
 static int16_t flip(int v) { v = -v; return (int16_t)(v > 32767 ? 32767 : v); }   /* SDL sticks: +y is down */
-int plat_pad_source(int n) { return n; }   /* each player keeps its own pad here */
+int plat_pad_source(int n) {   /* the connection's own id, never reused: a pad put in the same place is another one */
+    SDL_GameController *c = n >= 0 && n < 2 ? pads[n] : NULL;
+    return c ? 1000 + (int)SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)) : -1;
+}
 int plat_pad(int n, HostPad *p) {
     static const struct { SDL_GameControllerButton b; uint16_t bit; } map[] = {
         { SDL_CONTROLLER_BUTTON_DPAD_UP, HP_UP }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, HP_DOWN }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, HP_LEFT },

@@ -118,7 +118,7 @@ static int menu_want;               /* the menu was asked for: host_frame opens 
    last minute (an idle second pad switching itself off does not pause the game). Not when a setting turned the pad off
    (player2 = 0) or RecompLauncher's overlay has the controller. The menu says why; after it closes the empty slots are
    asked again at once, so a pad plugged back in during the pause works on Resume. */
-static int pad_miss[2]; static unsigned pad_used_at[2];   /* reads missed in a row; input_frame + 1 of the last use, 0 never */
+static int pad_miss[2]; static double pad_used_ms[2];   /* reads missed in a row; when the pad was last used (plat_now_ms), 0 never */
 static double pad_miss_since[2]; static int pad_src[2] = { -1, -1 };   /* when the misses began (ms); the pad each player read */
 static unsigned pad_probe;          /* frames since the pads were last looked for (poll_input: once a second) */
 static char unplug_note[64];        /* the menu's note when an unplug opened it */
@@ -617,13 +617,13 @@ static void poll_input(void) {
         memset(pad_axes[n], 128, 4);
         int fake = unplug_test_gone && n == 0;   /* --pad-unplug-at: a pad in use until GONE, back at BACK */
         if (!fake && (test_nopad || (n == 1 && !g_player2))) { pad_found[n] = 0; pad_miss[n] = 0; continue; }
-        if (pads_away()) { pad_miss[n] = 0; continue; }   /* RecompLauncher's overlay has the controller then */
+        if (pads_away()) continue;   /* RecompLauncher's overlay has the controller then (a loss being counted waits for it) */
         if (!pad_found[n] && !look && !pad_miss[n]) continue;   /* a pad that just missed is asked again each frame */
         int was = pad_found[n];
         if (fake) {
             memset(&s, 0, sizeof s);
             pad_found[n] = input_frame < unplug_test_gone || (unplug_test_back && input_frame >= unplug_test_back);
-            if (pad_found[n]) pad_used_at[n] = input_frame + 1;
+            if (pad_found[n]) pad_used_ms[n] = plat_now_ms();
         } else pad_found[n] = plat_pad(n, &s);
         /* A read from another source than the player's pad (Windows: plat_pad hands a player the next SDL pad when its
            own is gone, or an XInput pad plugged in takes over) counts as a miss: its input is not used, and only when it
@@ -635,26 +635,26 @@ static void poll_input(void) {
             else if (pad_miss[n]) pad_miss[n]++;
             if (pad_miss[n] >= 3 && plat_now_ms() - pad_miss_since[n] >= 50) {
                 pad_miss[n] = 0;
-                if (pad_used_at[n] && input_frame + 1 - pad_used_at[n] < 3600) {
+                if (pad_used_ms[n] > 0 && plat_now_ms() - pad_used_ms[n] < 60000) {   /* used in the last minute of real time */
                     fprintf(stderr, "[pad] player %d's gamepad was disconnected%s at frame %u: the game pauses\n", n + 1,
                             swapped ? " (another pad answers now)" : "", input_frame);
                     if (!unplug_note[0])   /* two in one go (a hub pulled; player 2 also loses its pad when player 1 takes it): the first */
                         snprintf(unplug_note, sizeof unplug_note, "Player %d's gamepad was disconnected or replaced.", n + 1);
                     menu_want = 1;
                 }
-                pad_used_at[n] = 0; pad_src[n] = -1;   /* the next pad that answers is taken as it is */
+                pad_used_ms[n] = 0; pad_src[n] = -1;   /* the next pad that answers is taken as it is */
             }
             pad_found[n] = 0;   /* this read's input is not used; the pad is asked again each frame while the misses run */
             continue;
         }
-        if (!was && !pad_miss[n]) pad_used_at[n] = fake ? input_frame + 1 : 0;   /* a pad that appears is not "used" yet; one back after a blip keeps its mark */
+        if (!was && !pad_miss[n]) pad_used_ms[n] = fake ? plat_now_ms() : 0;   /* a pad that appears is not "used" yet; one back after a blip keeps its mark */
         pad_src[n] = src;
         pad_miss[n] = 0;
-        if (s.buttons || s.lt > 30 || s.rt > 30 || s.lx > 8000 || s.lx < -8000 || s.ly > 8000 || s.ly < -8000 ||
-            s.rx > 8000 || s.rx < -8000 || s.ry > 8000 || s.ry < -8000) pad_used_at[n] = input_frame + 1;
         for (int i = 0; i < 16; i++) if (xsrc(&s, padmap[i])) b[n] |= (u16)(1 << i);
         if (n == 0 && pad_menu_held(&s) && plat_focused()) menu_held = 1;   /* a gamepad is read without the focus too */
         deadzone(&s.lx, &s.ly); deadzone(&s.rx, &s.ry);
+        if (s.buttons || s.lt > 30 || s.rt > 30 || s.lx > 8000 || s.lx < -8000 || s.ly > 8000 || s.ly < -8000 ||   /* used: */
+            s.rx > 8000 || s.rx < -8000 || s.ry > 8000 || s.ry < -8000) pad_used_ms[n] = plat_now_ms();   /* sticks past the deadzone */
         if (g_pad_analog[n]) {
             pad_axes[n][0] = axis(s.rx, 0); pad_axes[n][1] = axis(s.ry, 1);
             pad_axes[n][2] = axis(s.lx, 0); pad_axes[n][3] = axis(s.ly, 1);
