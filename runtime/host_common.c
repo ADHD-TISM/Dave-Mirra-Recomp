@@ -57,6 +57,7 @@ static u8 pad_axes[2][4] = { { 128, 128, 128, 128 }, { 128, 128, 128, 128 } };
 static int pad_found[2];      /* a gamepad is plugged in for this player */
 static int log_input;         /* DM_LOG_INPUT is set (a test aid): every change of player 1's buttons is printed */
 char g_monitor[64] = "auto";  /* monitor: auto, primary, or (part of) a monitor's own name; read when the window opens */
+static int input_logged;   /* the buttons last printed by the input log (0 also after the menu, which gives the game none) */
 static int log_verbose;       /* log_level = verbose: input changes and the timing lines of --stats too, for a bug report */
 static int test_nopad;        /* DMRECOMP_GFX_TEST has "nopad": gamepads, mouse buttons and keys are not read, so a scripted
                                  run cannot be disturbed by them. Keys too: a test window comes to the front when it opens,
@@ -692,8 +693,7 @@ static void poll_input(void) {
         }
     if (g_turbo) turbo = 1;
     pad_state[0] = (u16)~b[0]; pad_state[1] = (u16)~b[1];
-    static u16 logged;
-    if ((log_input || log_verbose) && b[0] != logged) { logged = b[0]; fprintf(stderr, "[input] frame %u buttons %04x mouse %x\n", input_frame, b[0], mouse_held); }
+    if ((log_input || log_verbose) && b[0] != input_logged) { input_logged = b[0]; fprintf(stderr, "[input] frame %u buttons %04x mouse %x\n", input_frame, b[0], mouse_held); }
 }
 u16 host_pad_buttons(int port) { return port >= 0 && port < 2 ? pad_state[port] : 0xffff; }
 int host_pad_connected(int port) { return port == 0 || (port == 1 && (pad_found[1] || g_player2 == 2)); }   /* player 1 always has the keyboard */
@@ -1182,8 +1182,11 @@ void host_frame(void) {
         cpu_last = cpu; t_guest = t_host = 0;
     }
     if ((g_stats || log_verbose) && frame_no % 60 == 0) {
-        fprintf(stderr, "[stats] t=%us mdec=%u sectors=%u prims=%u flips=%u ra=%08x sp=%08x exc=%d sr=%08x istat=%03x imask=%03x\n", frame_no / 60, g_stat_mdec, g_stat_sectors, g_stat_prims, g_stat_flips, cpu.r[31], cpu.r[29], bios_in_exception, cpu.sr, i_stat, i_mask);
-        g_stat_mdec = g_stat_sectors = g_stat_prims = g_stat_flips = 0;
+        /* the counts since the last line; the counters themselves run on, as the stall watchdog above compares them */
+        static unsigned m0, s0, p0, f0;
+        fprintf(stderr, "[stats] t=%us mdec=%u sectors=%u prims=%u flips=%u ra=%08x sp=%08x exc=%d sr=%08x istat=%03x imask=%03x\n", frame_no / 60,
+                g_stat_mdec - m0, g_stat_sectors - s0, g_stat_prims - p0, g_stat_flips - f0, cpu.r[31], cpu.r[29], bios_in_exception, cpu.sr, i_stat, i_mask);
+        m0 = g_stat_mdec; s0 = g_stat_sectors; p0 = g_stat_prims; f0 = g_stat_flips;
         if (g_stats > 1) { fprintf(stderr, "[stack]"); print_stack(stderr, 0x800ee000u, 40); fprintf(stderr, "\n"); }
     }
     static u64 last_audio_cycles;
@@ -1225,6 +1228,10 @@ void host_frame(void) {
         menu_run(frame_no, asked ? NULL : menu_test_keys);
         pad_probe = 0;   /* the empty slots are asked at the next frame: a pad plugged back in during the pause works now */
         pad_src[0] = pad_src[1] = -1;   /* whatever pad answers after the menu is the player's */
+        /* the game gets no buttons for a frame after the menu (pad_state below): the input log says so, and then prints
+           whatever is held after it */
+        if ((log_input || log_verbose) && input_logged != 0) fprintf(stderr, "[input] frame %u buttons 0000 (the menu closed)\n", input_frame);
+        input_logged = 0;
         for (int n = 0; n < 2; n++) if (pad_miss[n]) pad_miss_since[n] = plat_now_ms();   /* a pad still missing gets a fresh 50 ms */
         menu_want = 0; wheel_waiting[0] = wheel_waiting[1] = 0; last_frame = t_enter = plat_now_ms();   /* the pause is neither game time nor host time */
         pad_state[0] = pad_state[1] = 0xffff;   /* what was held when the menu opened was let go long ago: the game must not get it now */
