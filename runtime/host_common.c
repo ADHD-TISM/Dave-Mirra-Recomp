@@ -112,6 +112,20 @@ static int key_menu = HK_ESCAPE;   /* opens the in-game menu (host_menu.h) */
 static int pad_menu[2];             /* and so do these gamepad controls of player 1, held together (X_ numbers; the second may be none):
                                        pad_menu, Back + Start unless changed. Set in host_set_option and before the settings are read. */
 static int menu_want;               /* the menu was asked for: host_frame opens it */
+/* Pause when a player's gamepad is unplugged (from Dave Mirra BMX 2, 0b7657a + f00421a): a pad that answered and then
+   misses 3 reads in a row (one each frame, so a wireless blip is not a loss) opens the menu, if that pad was used in the
+   last minute (an idle second pad switching itself off does not pause the game). Not when a setting turned the pad off
+   (player2 = 0) or RecompLauncher's overlay has the controller. The menu says why; after it closes the empty slots are
+   asked again at once, so a pad plugged back in during the pause works on Resume. */
+static int pad_miss[2]; static unsigned pad_used_at[2];   /* reads missed in a row; input_frame + 1 of the last use, 0 never */
+static double pad_miss_since[2]; static int pad_src[2] = { -1, -1 };   /* when the misses began (ms); the pad each player read */
+static unsigned pad_probe;          /* frames since the pads were last looked for (poll_input: once a second) */
+static char unplug_note[64];        /* the menu's note when an unplug opened it */
+static unsigned unplug_test_gone, unplug_test_back;   /* --pad-unplug-at GONE[,BACK] (a test aid): a pretend pad in slot 0 */
+void host_set_pad_unplug_test(const char *t) {
+    char *e; unplug_test_gone = (unsigned)strtoul(t, &e, 10);
+    unplug_test_back = *e == ',' ? (unsigned)strtoul(e + 1, NULL, 10) : 0;
+}
 static int menu_capture;            /* present() must leave the game's picture in fb, also when the graphics card holds it */
 static char config_path[512];       /* the settings file host_load_config read: where the menu writes a changed setting */
 /* The mouse. Each button and wheel direction presses a pad button (its bit, or -1 for none). Pointer movement does nothing. */
@@ -564,7 +578,6 @@ static void tap_reset(void) {   /* forget every press: the menu closes only once
     tap_was = 0;
 }
 static void poll_input(void) {
-    static unsigned probe;
     u16 b[2] = { 0, 0 };   /* active-high while building */
     for (int i = 0; i < 16; i++) for (int j = 0; j < MAXKEYS && keymap[i][j]; j++) if (key(keymap[i][j])) { b[0] |= (u16)(1 << i); break; }
     {
@@ -597,15 +610,47 @@ static void poll_input(void) {
     int menu_held = key(key_menu);   /* the menu key, or pad_menu on player 1's gamepad (below) */
     mouse_input(&b[0]);
     /* looking for a controller that is not there is slow, so only retry once a second */
-    int look = (probe++ % 60) == 0;
+    int look = (pad_probe++ % 60) == 0;
     for (int n = 0; n < 2; n++) {
         HostPad s;
         memset(pad_axes[n], 128, 4);
-        if (test_nopad || (n == 1 && !g_player2)) { pad_found[n] = 0; continue; }
-        if (pads_away()) continue;   /* RecompLauncher's overlay has the controller then */
-        if (!pad_found[n] && !look) continue;
-        pad_found[n] = plat_pad(n, &s);
-        if (!pad_found[n]) continue;
+        int fake = unplug_test_gone && n == 0;   /* --pad-unplug-at: a pad in use until GONE, back at BACK */
+        if (!fake && (test_nopad || (n == 1 && !g_player2))) { pad_found[n] = 0; pad_miss[n] = 0; continue; }
+        if (pads_away()) { pad_miss[n] = 0; continue; }   /* RecompLauncher's overlay has the controller then */
+        if (!pad_found[n] && !look && !pad_miss[n]) continue;   /* a pad that just missed is asked again each frame */
+        int was = pad_found[n];
+        if (fake) {
+            memset(&s, 0, sizeof s);
+            pad_found[n] = input_frame < unplug_test_gone || (unplug_test_back && input_frame >= unplug_test_back);
+            if (pad_found[n]) pad_used_at[n] = input_frame + 1;
+        } else pad_found[n] = plat_pad(n, &s);
+        /* A read from another source than the player's pad (Windows: plat_pad hands a player the next SDL pad when its
+           own is gone, or an XInput pad plugged in takes over) counts as a miss: its input is not used, and only when it
+           lasts is it a loss. Misses need 3 reads in a row and 50 ms (in fast-forward reads come quicker than frames). */
+        int src = pad_found[n] ? (fake ? 0 : plat_pad_source(n)) : -1;
+        int swapped = pad_found[n] && pad_src[n] >= 0 && src != pad_src[n];
+        if (!pad_found[n] || swapped) {
+            if (!pad_miss[n] && (was || swapped)) { pad_miss[n] = 1; pad_miss_since[n] = plat_now_ms(); }
+            else if (pad_miss[n]) pad_miss[n]++;
+            if (pad_miss[n] >= 3 && plat_now_ms() - pad_miss_since[n] >= 50) {
+                pad_miss[n] = 0;
+                if (pad_used_at[n] && input_frame + 1 - pad_used_at[n] < 3600) {
+                    fprintf(stderr, "[pad] player %d's gamepad was disconnected%s at frame %u: the game pauses\n", n + 1,
+                            swapped ? " (another pad answers now)" : "", input_frame);
+                    if (!unplug_note[0])   /* two in one go (a hub pulled; player 2 also loses its pad when player 1 takes it): the first */
+                        snprintf(unplug_note, sizeof unplug_note, "Player %d's gamepad was disconnected or replaced.", n + 1);
+                    menu_want = 1;
+                }
+                pad_used_at[n] = 0; pad_src[n] = -1;   /* the next pad that answers is taken as it is */
+            }
+            pad_found[n] = 0;   /* this read's input is not used; the pad is asked again each frame while the misses run */
+            continue;
+        }
+        if (!was && !pad_miss[n]) pad_used_at[n] = fake ? input_frame + 1 : 0;   /* a pad that appears is not "used" yet; one back after a blip keeps its mark */
+        pad_src[n] = src;
+        pad_miss[n] = 0;
+        if (s.buttons || s.lt > 30 || s.rt > 30 || s.lx > 8000 || s.lx < -8000 || s.ly > 8000 || s.ly < -8000 ||
+            s.rx > 8000 || s.rx < -8000 || s.ry > 8000 || s.ry < -8000) pad_used_at[n] = input_frame + 1;
         for (int i = 0; i < 16; i++) if (xsrc(&s, padmap[i])) b[n] |= (u16)(1 << i);
         if (n == 0 && pad_menu_held(&s) && plat_focused()) menu_held = 1;   /* a gamepad is read without the focus too */
         deadzone(&s.lx, &s.ly); deadzone(&s.rx, &s.ry);
@@ -656,7 +701,7 @@ void host_pad_read(int port, u16 *buttons, u8 axes[4]) { *buttons = pad_state[po
 void host_pad_rumble(int port, int small_on, int large) {
     static int last[2] = { -1, -1 };
     int v = g_rumble && !turbo && !pads_away() ? ((small_on ? 1 : 0) << 8) | (large & 0xff) : 0;   /* not under the overlay */
-    if (port < 0 || port > 1 || v == last[port] || !pad_found[port]) return;
+    if (port < 0 || port > 1 || v == last[port] || !pad_found[port] || (port == 0 && unplug_test_gone)) return;   /* the pretend pad has no motors */
     last[port] = v;
     plat_pad_rumble(port, (u16)((v & 0xff) * 257), (u16)((v >> 8) ? 0xffff : 0));   /* large motor, small motor */
 }
@@ -1178,6 +1223,9 @@ void host_frame(void) {
     if (menu_want || (menu_test_keys && frame_no == menu_test_frame)) {   /* the game stands still until the menu is closed */
         int asked = menu_want; menu_want = 0;
         menu_run(frame_no, asked ? NULL : menu_test_keys);
+        pad_probe = 0;   /* the empty slots are asked at the next frame: a pad plugged back in during the pause works now */
+        pad_src[0] = pad_src[1] = -1;   /* whatever pad answers after the menu is the player's */
+        for (int n = 0; n < 2; n++) if (pad_miss[n]) pad_miss_since[n] = plat_now_ms();   /* a pad still missing gets a fresh 50 ms */
         menu_want = 0; wheel_waiting[0] = wheel_waiting[1] = 0; last_frame = t_enter = plat_now_ms();   /* the pause is neither game time nor host time */
         pad_state[0] = pad_state[1] = 0xffff;   /* what was held when the menu opened was let go long ago: the game must not get it now */
         tap_reset();

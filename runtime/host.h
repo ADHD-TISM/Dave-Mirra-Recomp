@@ -67,6 +67,7 @@ int  plat_focused(void);            /* the window has the keyboard (it is the on
 int  plat_replace_file(const char *from, const char *to);
 int  plat_clipboard_set(const char *utf8);   /* the in-game menu's Copy log: text onto the clipboard; 1 = done */
 int  plat_stderr_is(const char *path);       /* 1 = this process's stderr is that file (Copy log: this run's own log) */
+int  plat_pad_source(int n);   /* after plat_pad(n) answered: which pad it read (XInput slot or SDL pad); a change is another pad */
 /* The monitor the window opens on (setting monitor, g_monitor): the monitors found when the window was last opened, by
    the menu's key for each ("Name", or "Name#k" for the k-th of a repeated name). None where the platform has no picker. */
 extern char g_monitor[64];

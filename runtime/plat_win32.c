@@ -145,6 +145,7 @@ static int sdl_read(int k, HostPad *p) {
     p->rx = sdl.axis(c, 2); p->ry = (int16_t)(ry > 32767 ? 32767 : ry);
     return 1;
 }
+int plat_pad_source(int n) { return n < 0 || n > 1 ? -1 : xi_connected[n] ? 100 + n : sdl_player[n]; }
 int plat_pad(int n, HostPad *p) {
     XState s;
     if (n < 0 || n > 1) return 0;

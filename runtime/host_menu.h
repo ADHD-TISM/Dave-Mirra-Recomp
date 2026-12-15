@@ -621,6 +621,7 @@ static void menu_run(unsigned frame, const char *test) {
     MenuSet opened; menu_get(&opened);   /* what Undo changes goes back to */
     static MenuCtl opened_ctl; menu_ctl_get(&opened_ctl);
     menu_note[0] = 0; menu_top = 0;
+    if (unplug_note[0]) { snprintf(menu_note, sizeof menu_note, "%s", unplug_note); unplug_note[0] = 0; }   /* why it opened */
     menu_cards_scan();
     mouse_clicks_own = 1;
     if (!test) plat_menu_cursor(1);

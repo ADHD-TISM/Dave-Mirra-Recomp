@@ -227,6 +227,10 @@ players that are left, in the order they were plugged in. Xbox pads are always
 read through XInput, so none is counted twice. Without the DLL, only XInput pads
 are used, as before.
 
+When a player's gamepad is unplugged while playing (or its battery runs out), the game pauses in the menu, which
+says so (also when another pad takes its place for longer than a moment); plug it back in and choose Resume. A second pad that was not used in the last minute does not pause the
+game.
+
 PlayStation pads (DualShock 4, DualSense) should work but are untested: please
 tell us how yours works (Issues > New issue > Controller report). If a pad acts
 wrong when the game is started from Steam, turn off Steam Input for the game.
