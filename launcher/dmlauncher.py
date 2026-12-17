@@ -49,7 +49,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/Dave-Mirra-Recomp"   # the project's source and its version tags, for every package of the launcher
-LAUNCHER_VERSION = "20"
+LAUNCHER_VERSION = "21"
 # The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
 # the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
 # product.txt); run from source, or packed without one, it is the first: Freestyle BMX, offering both games as before.
@@ -450,9 +450,31 @@ def safe_extract_tar(tpath, dest, strip=0, only=""):
 
 
 def replace_dir(tmp, final):
-    if os.path.isdir(final):
-        shutil.rmtree(final)
-    os.replace(tmp, final)
+    # The old folder is moved aside, not deleted, and is put back if the new one cannot take its place. Windows: a
+    # virus scanner still reading the files just unpacked makes a rename fail with "Access is denied" (seen
+    # 2026-12-17, the compiler's folder); it lets go in a few seconds, so there it tries again for up to 14 s.
+    old = final + ".old"
+    if os.path.isdir(old) and not os.path.exists(final):
+        os.replace(old, final)   # a run that stopped half way left the only copy there: take it back first
+    shutil.rmtree(old, ignore_errors=True)
+    tries, moved = (8 if WINDOWS else 1), False
+    for attempt in range(tries):
+        try:
+            if not moved and os.path.isdir(final):
+                os.replace(final, old)
+                moved = True
+            os.replace(tmp, final)
+            break
+        except OSError as e:
+            if not isinstance(e, PermissionError) or attempt == tries - 1:
+                if moved and not os.path.exists(final):
+                    try:
+                        os.replace(old, final)
+                    except OSError:
+                        pass   # the old one stays in <folder>.old
+                raise
+            time.sleep(0.5 * (attempt + 1))
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def child_env(env=None):
