@@ -186,7 +186,7 @@ static char *trim(char *s) {
 }
 /* one "name = value" setting; returns 0 when the name or value is not understood */
 int host_set_option(const char *name, const char *val) {
-    if (!_stricmp(name, "scale")) {   /* match: the largest of 1, 2, 4 and 8 that the window's picture height holds */
+    if (!_stricmp(name, "scale")) {   /* match: the window's own size (fit_window), or on the CPU the largest of 1, 2, 4 and 8 that its picture height holds */
         if (!_stricmp(val, "match")) { g_gpu_scale = 0; return 1; }
         int v = atoi(val);   /* atoi, as before: a number followed by other text still counts */
         if (v != 1 && v != 2 && v != 4 && v != 8) return 0;
@@ -362,15 +362,15 @@ static void config_write_default(const char *path) {
                "# Layout version of this file: the game updates it, leave it as it is\n"
                "config_version = %d\n\n", CONFIG_VERSION);
     fprintf(f,
-               "# Internal 3D resolution: 1 = original, 2, 4 or 8 = sharper, match = the largest that fits the window\n"
-               "# (F6 cycles while playing). The processor draws it: 8 is 64 times the work of 1\n"
+               "# Internal 3D resolution: 1 = original, 2, 4 or 8 = sharper, match = follows the window:\n"
+               "# its exact size with gpu_gl = 1, else the largest of these that fits (F6 cycles while playing). The processor draws it: 8 is 64 times the work of 1\n"
                "scale = 1\n"
                "# 1 = drop to a lower scale by itself when the game cannot hold full speed above 1\n"
                "scale_auto = 1\n"
                "# Graphics API that shows the picture: gl = OpenGL, vulkan = Vulkan first (falls back to OpenGL),\n"
                "# auto = Vulkan when it can do everything asked (with gpu_gl = 1 that includes drawing on the graphics card), else OpenGL\n"
                "renderer = auto\n"
-               "# 1 = at scale 2 or 4, draw the picture on the graphics card instead of the processor (early prototype)\n"
+               "# 1 = at a scale above 1, draw the picture on the graphics card instead of the processor (early prototype)\n"
                "gpu_gl = 0\n"
                "# 1 = above 1x, place 3D corners between whole pixels as the console worked them out (less wobble); 0 = as the console drew them\n"
                "vertex_precision = 1\n"
@@ -725,7 +725,7 @@ static void set_fullscreen(int on) { plat_set_fullscreen(on, fs_w, fs_h); g_full
 static void show_settings(void);
 static int title_scale;   /* the scale the window title shows (show_settings) */
 static int gfx_max_picture = 16384;   /* the widest picture the display backend can show; host_init asks it (max_picture) */
-/* scale = match: the largest of 1x, 2x, 4x and 8x whose 240 lines fit the picture's height in the window, and no larger
+/* scale = match without the exact size (fit_window): the largest of 1x, 2x, 4x and 8x whose 240 lines fit the picture's height in the window, and no larger
    than the display backend can show (gfx_max_picture: a 1024-pixel-wide console picture at that scale) */
 static int match_for(int h) {
     int m = 1;
@@ -739,6 +739,7 @@ static int match_for(int h) {
 static int match_height(int cw, int ch) { int h = (int)(cw * 3.0 / 4.0); return h < ch ? h : ch; }
 static unsigned scale_gen;   /* counts scale changes, for scale_auto's count of late frames */
 static void scale_resolve(void) {
+    g_gpu_fit_failed = 0;
     int s = g_gpu_scale;
     if (!s) {   /* the window as it is now, not as the last frame saw it (the menu may hold the game while it is resized) */
         int cw = 0, ch = 0; plat_client_size(&cw, &ch);
@@ -765,12 +766,15 @@ static int scale_step(int s, int dir) {
     }
     return order[at];
 }
+static int title_w, title_h;   /* the picture size the title shows while it is drawn at the window's own size, else 0 */
 static void show_settings(void) {
-    char t[224];
+    char t[224], res[40];
     int now = gpu_scale_now(), want = g_gpu_scale ? g_gpu_scale : g_gpu_match;   /* they differ when the picture could not be allocated */
     title_scale = now ? now : want;
-    snprintf(t, sizeof t, GAME_NAME " (static recomp%s%s) - %dx resolution%s, %s, %s%s", g_version[0] ? ", " : "", g_version,
-             title_scale, g_gpu_scale ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
+    if (title_w) snprintf(res, sizeof res, "%dx%d resolution", title_w, title_h);
+    else snprintf(res, sizeof res, "%dx resolution", title_scale);
+    snprintf(t, sizeof t, GAME_NAME " (static recomp%s%s) - %s%s, %s, %s%s", g_version[0] ? ", " : "", g_version,
+             res, g_gpu_scale ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
 }
@@ -903,15 +907,31 @@ static void picture_size(int cw, int ch, int wide, int *w, int *h) {
         if (g_integer_scale && *h >= 240) { *h -= *h % 240; *w = (int)(*h * ar); }
     }
 }
+/* scale = match with the picture on the graphics card: draw it at exactly the w x h it has in the window. The size must have been
+   the same for a few frames first, so dragging the window's edge does not make a new picture for every step (until then the old
+   one is stretched). A movie (24 bit) or a dark screen says nothing about the size. */
+static void fit_window(const DisplayArea *d, int w, int h) {
+    static PicScale seen; static int same, lw, lh;
+    if (g_gpu_scale || !g_gpu_gl || !gfx->hw) { same = 0; return; }
+    if (w != lw || h != lh) { lw = w; lh = h; g_gpu_fit_failed = 0; }
+    if (!d->enabled || d->depth24 || g_gpu_fit_failed) return;
+    PicScale p = pic_fit(w, h, d->w, d->h, gfx_max_picture);
+    if (!pic_same(p, seen)) { seen = p; same = 0; }
+    if (same < 6 && ++same < 6) return;
+    if (pic_same(p, g_gpu_fit)) return;
+    g_gpu_fit = p;
+    gpu_set_scale(); scale_gen++;
+}
 static void present(void) {
     DisplayArea d; gpu_display_area(&d);
     int fb_on_gpu = 0, gpu_box[4] = { 0, 0, 0, 0 };   /* fb_on_gpu: the picture is on the graphics card (gpu_gl), in this console-pixel box */
-    int gls = (d.enabled && !d.depth24 && gfx->hw) ? gpu_gl_scale() : 0;
+    PicScale pic = pic_whole(1);
+    int gls = (d.enabled && !d.depth24 && gfx->hw) ? gpu_gl_scale(&pic) : 0;
     int hs = 1; const u16 *hv = gls ? NULL : gpu_hires(&hs);
     fb_w = d.w; fb_h = d.h;
     if (!d.enabled) memset(fb, 0, (size_t)fb_w * fb_h * 4);
     else if (gls) {
-        fb_w = d.w * gls; fb_h = d.h * gls; fb_on_gpu = 1;
+        pic_box(pic, d.x, d.y, d.w, d.h, &fb_w, &fb_h); fb_on_gpu = 1;
         gpu_box[0] = d.x; gpu_box[1] = d.y; gpu_box[2] = d.w; gpu_box[3] = d.h;
         if (g_shot_every || menu_capture) { fb_room((size_t)fb_w * fb_h); gfx->r_read(d.x, d.y, d.w, d.h, fb); }   /* fb is only read then */   /* screenshots are saved from fb; the menu darkens it */
     }
@@ -967,6 +987,10 @@ static void present(void) {
     /* scale = match follows the window from the next frame: changed only after this frame is shown, since the new scale
        replaces the picture this frame was made from (the GPU renderer's target, fb) */
     if (!g_gpu_scale && match_for(match_height(cw, ch)) != g_gpu_match) scale_apply();
+    fit_window(&d, w, h);
+    if (gpu_fitted() ? fb_on_gpu && (fb_w != title_w || fb_h != title_h) : title_w != 0) {
+        title_w = gpu_fitted() ? fb_w : 0; title_h = gpu_fitted() ? fb_h : 0; show_settings();
+    }
     else if (gpu_scale_now() != title_scale) show_settings();   /* the title was made before gpu_init, or an allocation failed */
 }
 
@@ -1257,7 +1281,8 @@ void host_frame(void) {
             if (sc > 1 && !g_vsync && el > target + target / 8) late++;
             if (sc > 1 && ++seen == 120) {
                 if (g_scale_auto && late >= 60) {   /* a step down; with match, from here on a fixed scale */
-                    g_gpu_scale = sc / 2; scale_apply();
+                    int to = 8; while (to > 1 && to > sc / 2) to /= 2;   /* from a scale made to fit too: the next whole one at half of it or less */
+                    g_gpu_scale = to; scale_apply();
                     last_gen = scale_gen;   /* the next frame is drawn at the new scale already: it counts */
                     fprintf(stderr, "[scale] could not hold full speed; internal resolution lowered to %dx (scale_auto = 0 turns this off)\n", g_gpu_scale);
                 }

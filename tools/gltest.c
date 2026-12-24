@@ -161,7 +161,7 @@ int main(void) {
     printf("renderer: %s, OpenGL %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     srand(7);
     for (int i = 0; i < 512 * 1024; i++) vram[i] = (u16)(rand() & 0x7fff);   /* no mask bits: texels are plain colours */
-    if (!glg_init(S)) { printf("glg_init failed\n"); return 2; }
+    if (!glg_init(pic_whole(S))) { printf("glg_init failed\n"); return 2; }
     upload_all();
     check_box("plain box (100,50) 320x240", 100, 50, 320, 240);
     check_box("box wraps x: (900,50) 320x240", 900, 50, 320, 240);

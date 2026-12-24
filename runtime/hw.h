@@ -1,6 +1,7 @@
 /* Internal interfaces between runtime subsystems. */
 #pragma once
 #include "psx.h"
+#include "pic_scale.h"
 #include <stdio.h>
 #ifndef _WIN32
 #include <strings.h>
@@ -37,9 +38,12 @@ typedef struct { int x, y, w, h, depth24, enabled; } DisplayArea;
 void gpu_display_area(DisplayArea *d);
 extern int g_gpu_scale;            /* requested internal resolution: 1, 2, 4 or 8, or 0 = match the window */
 extern int g_gpu_match;            /* with g_gpu_scale 0: the scale the window asks for, 1 to 8 */
-int gpu_scale_now(void);           /* the internal resolution in use: 1, 2, 4 or 8 (0 before gpu_init) */
+extern PicScale g_gpu_fit;         /* with g_gpu_scale 0 and gpu_gl: the exact scale the window asks for (pic_scale.h), xn 0 = none */
+extern int g_gpu_fit_failed;       /* that one could not be made (gpu_set_scale sets it) */
+int gpu_fitted(void);              /* 1 when the picture is drawn at such a scale now */
+int gpu_scale_now(void);           /* the internal resolution in use: 1, 2, 4 or 8 (0 before gpu_init); drawn to fit: its whole part down */
 extern int g_gpu_gl;               /* 1 = let the graphics card draw the 2x / 4x picture (gpu_gl setting; early prototype) */
-int gpu_gl_scale(void);            /* the scale when the graphics card holds the picture (all queued drawing is done), else 0 */
+int gpu_gl_scale(PicScale *p);     /* the scale (and exactly, in p) when the graphics card holds the picture (all queued drawing is done), else 0 */
 void gpu_set_scale(void);           /* apply g_gpu_scale (safe at any time) */
 const u16 *gpu_hires(int *scale);   /* high-resolution copy of VRAM, NULL at scale 1 */
 

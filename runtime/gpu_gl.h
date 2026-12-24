@@ -5,6 +5,7 @@
    palettes from a copy of vram. */
 #ifndef GPU_GL_H
 #define GPU_GL_H
+#include "pic_scale.h"
 
 enum { GK_TRI, GK_RECT, GK_PIX, GK_FILL, GK_BLIT, GK_COPY };
 
@@ -23,11 +24,11 @@ typedef struct {
     int setm, chkm;                    /* mask bit: set it on drawn pixels, skip pixels that have it (filled in by glg_submit) */
 } GPrim;
 
-int  glg_init(int scale);              /* 1 when the graphics card can do it; sets up (or resizes) the picture */
+int  glg_init(PicScale scale);         /* 1 when the graphics card can do it; sets up (or resizes) the picture */
 void glg_submit(const GPrim *p);       /* queue a primitive */
 void glg_mask(int set, int check);     /* GP0 e6: the mask-bit mode for what is queued from now on */
 void glg_dirty(int y0, int y1);        /* vram rows y0..y1 changed on the CPU */
 void glg_flush(void);                  /* draw everything queued */
 void glg_present(int x, int y, int w, int h);                /* copy a console-pixel box of the picture into the bound 2D texture */
-void glg_read(int x, int y, int w, int h, unsigned *dst);    /* the same box as 0x00RRGGBB pixels, top row first */
+void glg_read(int x, int y, int w, int h, unsigned *dst);    /* the same box as 0x00RRGGBB pixels, top row first (its size: pic_box) */
 #endif

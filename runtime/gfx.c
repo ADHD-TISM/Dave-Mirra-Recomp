@@ -12,7 +12,7 @@ static int soft_init(int w, int h, const char *title) {
 }
 static void soft_present(const GfxFrame *f) { plat_soft_present(f->fb, f->fb_w, f->fb_h, f->cw, f->ch, f->w, f->h, f->filter != 0); }   /* sharp bilinear is smooth here */
 static const uint32_t *soft_grab(int *w, int *h) { (void)w; (void)h; return NULL; }
-static int soft_r_init(int scale) { (void)scale; return 0; }
+static int soft_r_init(PicScale scale) { (void)scale; return 0; }
 static void soft_r_submit(const GPrim *p) { (void)p; }
 static void soft_r_mask(int set, int check) { (void)set; (void)check; }
 static void soft_r_dirty(int y0, int y1) { (void)y0; (void)y1; }

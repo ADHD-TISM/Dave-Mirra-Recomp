@@ -414,14 +414,14 @@ int main(int argc, char **argv) {
         printf("%-50s %s\n", "no device or instance is left", left ? "FAIL" : "ok");
         _putenv("DMRECOMP_GFX_TEST=");   /* and it starts when asked again without the fault */
         gfx_vk_need_renderer = 1;
-        int again = be->init(960, 720, "vktest") && be->r_init(2);
+        int again = be->init(960, 720, "vktest") && be->r_init(pic_whole(2));
         printf("%-50s %s\n", "starts, with its renderer, without the fault", again ? "ok" : "FAIL");
         return on || left || !again;
     }
     if (argc > 1 && !strcmp(argv[1], "keep")) {   /* asked for plainly (renderer = vulkan), it starts with the same fault: the CPU draws */
         _putenv("DMRECOMP_GFX_TEST=norenderer");
         gfx_vk_need_renderer = 0;
-        int on = be->init(960, 720, "vktest"), r = on && be->r_init(2);
+        int on = be->init(960, 720, "vktest"), r = on && be->r_init(pic_whole(2));
         printf("%-50s %s\n", "backend starts although the renderer cannot run", on ? "ok" : "FAIL");
         printf("%-50s %s\n", "its renderer says no", !on ? "not run" : r ? "FAIL" : "ok");
         return !on || r;
@@ -430,7 +430,7 @@ int main(int argc, char **argv) {
     if (!be->init(960, 720, "vktest")) { printf("the Vulkan backend cannot start\n"); return 2; }
     srand(7);
     for (int i = 0; i < 512 * 1024; i++) vram[i] = (u16)(rand() & 0x7fff);   /* no mask bits: texels are plain colours */
-    if (!be->r_init(S)) { printf("the Vulkan renderer cannot start\n"); return 2; }
+    if (!be->r_init(pic_whole(S))) { printf("the Vulkan renderer cannot start\n"); return 2; }
     upload_all();
     check_box("plain box (100,50) 320x240", 100, 50, 320, 240);
     check_box("box wraps x: (900,50) 320x240", 900, 50, 320, 240);
@@ -477,14 +477,14 @@ int main(int argc, char **argv) {
     check_present_fsr("window picture with FSR, same as from the CPU", 100, 50, 320, 240);
     /* scale 4: the picture is made again at four times the size, and back */
     S = 4;
-    if (!be->r_init(S)) { printf("the renderer cannot make the 4x picture\n"); return 2; }
+    if (!be->r_init(pic_whole(S))) { printf("the renderer cannot make the 4x picture\n"); return 2; }
     upload_all();
     check_box("4x: plain box (100,50) 320x240", 100, 50, 320, 240);
     check_box("4x: box wraps both (900,400) 160x120", 900, 400, 160, 120);
     check_present("4x: window picture, box (100,50) 160x120", 100, 50, 160, 120);
     check_flat("4x: flat rectangle, average blend", GK_RECT, 0, 300, 200, 111, 77, 250, 120, 33, NULL);
     S = 2;
-    if (!be->r_init(S)) { printf("the renderer cannot go back to the 2x picture\n"); return 2; }
+    if (!be->r_init(pic_whole(S))) { printf("the renderer cannot go back to the 2x picture\n"); return 2; }
     upload_all();
     check_box("back at 2x: plain box (100,50) 320x240", 100, 50, 320, 240);
     printf(fails ? "FAILURES: %d\n" : "all ok\n", fails);

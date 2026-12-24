@@ -773,7 +773,7 @@ static void vk_present(const GfxFrame *f) {
 static const uint32_t *vk_grab(int *w, int *h) { if (!grab_ok) return NULL; grab_ok = 0; *w = grab_w; *h = grab_h; return grab; }   /* one-shot, like the OpenGL one */
 
 /* the GPU hi-res renderer lives in gpu_vk.c (docs/vulkan-gpu-renderer-plan.md) */
-static int vk_r_init(int scale) { return gvk_init(scale); }
+static int vk_r_init(PicScale scale) { return gvk_init(scale); }
 static void vk_r_submit(const GPrim *p) { gvk_submit(p); }
 static void vk_r_mask(int set, int check) { gvk_mask(set, check); }
 static void vk_r_dirty(int y0, int y1) { gvk_dirty(y0, y1); }

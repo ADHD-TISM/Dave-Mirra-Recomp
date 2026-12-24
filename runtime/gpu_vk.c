@@ -31,7 +31,8 @@ typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; } Img;
 typedef struct { float target[2]; int32_t pass; float alpha; } Push;   /* what gpu_draw.vert and gpu_decode.frag read */
 
 static int state;                               /* 0 untried, 1 ready, -1 unavailable */
-static int S, tgt_scale;
+static PicScale P;                              /* scale of the picture */
+static int PW, PH;                              /* its size, all of vram; 0 when there is no target */
 static GPrim *q; static int qn;
 static int cur_set, cur_chk;                    /* the mask mode, as last told to gvk_mask */
 static int dirty0 = 512, dirty1 = -1;
@@ -232,12 +233,12 @@ static void free_target(void) {
     if (fb) vkDestroyFramebuffer(vkc.dev, fb, NULL);
     fb = VK_NULL_HANDLE;
     free_img(&tgt); free_img(&ds); free_img(&tmp);
-    tgt_scale = 0;
+    PW = PH = 0;
 }
-static int make_target(int scale) {
+static int make_target(PicScale scale) {
     VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr);
-    uint32_t w = 1024u * scale, h = 512u * scale;
-    if (w > pr.limits.maxImageDimension2D || w > pr.limits.maxFramebufferWidth || h > pr.limits.maxFramebufferHeight) {
+    uint32_t w = (uint32_t)pic_x(scale, 1024), h = (uint32_t)pic_y(scale, 512);
+    if (w > pr.limits.maxImageDimension2D || h > pr.limits.maxImageDimension2D || w > pr.limits.maxFramebufferWidth || h > pr.limits.maxFramebufferHeight) {
         fprintf(stderr, "[gpu_vk] the device cannot make a %u pixel wide picture; using the CPU picture\n", w);
         return 0;
     }
@@ -260,7 +261,7 @@ static int make_target(int scale) {
            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
     vkEndCommandBuffer(ucb);
     if (!run_once(ucb)) { free_target(); return 0; }
-    tgt_scale = scale;
+    P = scale; PW = (int)w; PH = (int)h;
     return 1;
 }
 
@@ -278,17 +279,19 @@ int gvk_ready(void) {
     return 1;
 }
 
-int gvk_init(int scale) {
+int gvk_init(PicScale scale) {
     if (!gvk_ready()) {
         static int said;
         if (!said) { said = 1; fprintf(stderr, "[gpu_vk] the picture is drawn on the CPU instead\n"); }
         return 0;
     }
-    if (tgt_scale != scale && !make_target(scale)) return 0;   /* the renderer stays usable: a later scale may work */
-    S = scale; qn = 0; cur_chk = 0; cur_set = 0;
+    if ((!PW || !pic_same(P, scale)) && !make_target(scale)) return 0;   /* the renderer stays usable: a later scale may work */
+    qn = 0; cur_chk = 0; cur_set = 0;
     dirty0 = 0; dirty1 = 511;
-    fprintf(stderr, "[gpu_vk] drawing the %dx picture on the graphics card (depth-stencil %s)\n", scale,
-            dsfmt == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8");
+    const char *dsn = dsfmt == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8";
+    if (pic_is_whole(scale)) fprintf(stderr, "[gpu_vk] drawing the %dx picture on the graphics card (depth-stencil %s)\n", scale.xn, dsn);
+    else fprintf(stderr, "[gpu_vk] drawing the picture on the graphics card at %.3fx across, %.3fx down (depth-stencil %s)\n",
+                 (double)scale.xn / scale.xd, (double)scale.yn / scale.yd, dsn);
     return 1;
 }
 
@@ -369,7 +372,7 @@ static void submit_batch(void) {
     }
     if (nd) {
         memcpy(sl->vmap, gv.v, (size_t)gv.n * sizeof(GlsVert));
-        const uint32_t w = 1024u * S, h = 512u * S;
+        const uint32_t w = (uint32_t)PW, h = (uint32_t)PH;
         int inpass = 0, curset = -1; VkPipeline bound = VK_NULL_HANDLE;
         VkClearValue clears[2] = { { .color = { .float32 = { 0, 0, 0, 0 } } }, { .depthStencil = { 1.0f, 0 } } };
         for (int i = 0; i < nd; i++) {
@@ -380,8 +383,9 @@ static void submit_batch(void) {
                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
                 layout(sl->cb, tmp.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);   /* an earlier copy's read of it is over before this write */
-                VkImageCopy rg = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { o->sx * S, o->sy * S, 0 },
-                                   .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = { (uint32_t)(o->w * S), (uint32_t)(o->h * S), 1 } };
+                const int px = pic_x(P, o->sx), py = pic_y(P, o->sy);
+                VkImageCopy rg = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { px, py, 0 },
+                                   .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = { (uint32_t)(pic_x(P, o->sx + o->w) - px), (uint32_t)(pic_y(P, o->sy + o->h) - py), 1 } };
                 vkCmdCopyImage(sl->cb, tgt.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tmp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
                 layout(sl->cb, tmp.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
@@ -405,8 +409,10 @@ static void submit_batch(void) {
             if (!pl) continue;   /* said once when it could not be made */
             if (pl != bound) { vkCmdBindPipeline(sl->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl); bound = pl; }
             VkRect2D sc = { { 0, 0 }, { w, h } };
-            if (o->op == OP_DRAW && !(o->clip[0] == 0 && o->clip[1] == 0 && o->clip[2] == 1023 && o->clip[3] == 511))
-                sc = (VkRect2D){ { o->clip[0] * S, o->clip[1] * S }, { (uint32_t)((o->clip[2] - o->clip[0] + 1) * S), (uint32_t)((o->clip[3] - o->clip[1] + 1) * S) } };
+            if (o->op == OP_DRAW && !(o->clip[0] == 0 && o->clip[1] == 0 && o->clip[2] == 1023 && o->clip[3] == 511)) {
+                const int x0 = pic_x(P, o->clip[0]), y0 = pic_y(P, o->clip[1]);
+                sc = (VkRect2D){ { x0, y0 }, { (uint32_t)(pic_x(P, o->clip[2] + 1) - x0), (uint32_t)(pic_y(P, o->clip[3] + 1) - y0) } };
+            }
             vkCmdSetScissor(sl->cb, 0, 1, &sc);
             Push pc = { { (float)w, (float)h }, o->pass, o->alpha };
             vkCmdPushConstants(sl->cb, playout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
@@ -448,16 +454,17 @@ static void add_copy(const GPrim *p, const int cap) {
         const int bn = gv.n, bnd = nd;   /* after a possible submit: where a failed box rolls back to */
         GPrim z; memset(&z, 0, sizeof z);   /* the quad: positions at the destination, texture coordinates 0..(box / saved image) */
         int first = gv.n;
-        gv_quad(&gv, &z, 0, (float)(dx * S), (float)(dy * S), (float)((dx + bw) * S), (float)((dy + bh) * S), 255, 255, 255,
-                0, 0, (float)(bw * S) / (float)(1024 * S), (float)(bh * S) / (float)(512 * S));
+        const int sx = (p->sx + x0) & 1023, sy = (p->sy + y0) & 511;   /* the source; the destination can be a pixel longer or shorter */
+        gv_quad(&gv, &z, 0, (float)pic_x(P, dx), (float)pic_y(P, dy), (float)pic_x(P, dx + bw), (float)pic_y(P, dy + bh), 255, 255, 255,
+                0, 0, (float)(pic_x(P, sx + bw) - pic_x(P, sx)) / (float)PW, (float)(pic_y(P, sy + bh) - pic_y(P, sy)) / (float)PH);
         Op c = { .op = OP_COPY, .first = first, .count = gv.n - first, .prog = PROG_COPY, .blend = BL_OFF, .pass = 0, .alpha = 1.0f, .stencil = p->chkm ? (p->setm ? ST_CK_REPL : ST_CK_KEEP) : ST_OFF,
-                 .sx = (p->sx + x0) & 1023, .sy = (p->sy + y0) & 511, .w = bw, .h = bh };
+                 .sx = sx, .sy = sy, .w = bw, .h = bh };
         if (!gv.fail) add_op(&c);
         if (p->chkm) {   /* the console copies bit 15 with the pixel, so mirror it from vram (already copied on the CPU), as an upload does */
             GPrim b; memset(&b, 0, sizeof b);
             b.kind = GK_BLIT; b.x = dx; b.y = dy; b.w = bw; b.h = bh;
             int sfirst = gv.n;
-            gv_emit(&gv, &b, S);
+            gv_emit(&gv, &b, P);
             b.clip[2] = 1023; b.clip[3] = 511;
             if (!gv.fail) add_stamp(&b, sfirst, gv.n - sfirst, ST_CK_REPL);
         }
@@ -466,7 +473,7 @@ static void add_copy(const GPrim *p, const int cap) {
 }
 
 void gvk_flush(void) {
-    if (state <= 0 || !tgt_scale || !qn) return;
+    if (state <= 0 || !PW || !qn) return;
     gv.n = 0; gv.fail = 0; nd = 0;
     const int cap = (int)(vbuf_bytes / sizeof(GlsVert));
     int i = 0;
@@ -481,7 +488,7 @@ void gvk_flush(void) {
         int start = gv.n;
         for (int k = i; k < j && !gv.fail; k++) {
             if (gv.n + 2 * GV_MAX_VERTS > cap) { add_run(f, start, gv.n - start); submit_batch(); start = 0; }   /* the slot's buffer is full: submit, go on in the other slot */
-            gv_emit(&gv, &q[k], S);
+            gv_emit(&gv, &q[k], P);
         }
         if (gv.fail) {   /* out of memory for the vertices: this run is lost (what came before it is drawn), the rest of the flush goes on */
             fprintf(stderr, "[gpu_vk] out of memory for the vertices; part of a frame is not drawn\n");
@@ -495,7 +502,7 @@ void gvk_flush(void) {
                 for (int k = i; k < j && !gv.fail; k++) {
                     if (!(f->kind == GK_BLIT || q[k].textured)) continue;   /* a run can mix in flat prims */
                     if (gv.n + 2 * GV_MAX_VERTS > cap) { add_stamp(f, sfirst, gv.n - sfirst, sst); submit_batch(); sfirst = 0; }
-                    gv_emit(&gv, &q[k], S);
+                    gv_emit(&gv, &q[k], P);
                 }
                 if (gv.fail) { fprintf(stderr, "[gpu_vk] out of memory for the vertices; a mask stamp is not drawn\n"); gv.n = sfirst; gv.fail = 0; }   /* the run before it stays */
                 else add_stamp(f, sfirst, gv.n - sfirst, sst);
@@ -511,12 +518,12 @@ void gvk_flush(void) {
    vram (whose bit 15 is the console's mask bit, kept exactly by the CPU): cleared, then every texel with bit 15 stamps a 1. */
 void gvk_mask(int set, int check) {
     int c = check != 0;
-    if (c && !cur_chk && state > 0 && tgt_scale) {
+    if (c && !cur_chk && state > 0 && PW) {
         gvk_flush();   /* what is queued so far was drawn without checking */
         gv.n = 0; gv.fail = 0; nd = 0;
         GPrim b; memset(&b, 0, sizeof b);
         b.kind = GK_BLIT; b.w = 1024; b.h = 512;
-        gv_emit(&gv, &b, S);
+        gv_emit(&gv, &b, P);
         Op o = { .op = OP_REBUILD, .first = 0, .count = gv.n, .prog = PROG_DECODE, .blend = BL_OFF, .stencil = ST_ALW1, .cmask = 1, .pass = 2, .alpha = 1.0f };
         o.clip[2] = 1023; o.clip[3] = 511;
         if (!gv.fail) add_op(&o);
@@ -529,7 +536,7 @@ void gvk_mask(int set, int check) {
 static int spans_meet(int s, int d, int n, int size) { return ((d - s) & (size - 1)) < n || ((s - d) & (size - 1)) < n; }
 
 void gvk_submit(const GPrim *p) {
-    if (state <= 0 || !tgt_scale) return;
+    if (state <= 0 || !PW) return;
     if (qn == QMAX) gvk_flush();
     q[qn] = *p; q[qn].setm = cur_set; q[qn].chkm = cur_chk;
     /* The console copies a pixel at a time, so a copy whose source and destination overlap smears: the CPU copy in vram is exact about
@@ -547,19 +554,17 @@ void gvk_submit(const GPrim *p) {
     if (smear || (cur_chk && p->kind == GK_COPY)) gvk_flush();
 }
 
-/* ---- display: the visible box wraps around the edges of vram like the CPU picture does (gv_runs, gpu_emit.h) ---- */
+/* ---- display: the visible box wraps around the edges of vram like the CPU picture does (pic_runs, pic_scale.h) ---- */
 void gvk_present_copy(VkCommandBuffer c, VkImage dst, int x, int y, int w, int h) {
-    if (state <= 0 || !tgt_scale || w <= 0 || h <= 0) return;
-    if (w > 1024) w = 1024;
-    if (h > 512) h = 512;
-    int rx[2][3], ry[2][3], nx = gv_runs(x, w, 1024, rx), ny = gv_runs(y, h, 512, ry);
+    if (state <= 0 || !PW || w <= 0 || h <= 0) return;
+    int rx[2][3], ry[2][3], pw, ph, nx = pic_runs(x, w, 1024, P.xn, P.xd, rx, &pw), ny = pic_runs(y, h, 512, P.yn, P.yd, ry, &ph);
     layout(c, tgt.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     VkImageCopy rg[4]; int n = 0;
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
-        rg[n++] = (VkImageCopy){ .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { rx[i][0] * S, ry[j][0] * S, 0 },
-            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffset = { rx[i][1] * S, ry[j][1] * S, 0 },
-            .extent = { (uint32_t)(rx[i][2] * S), (uint32_t)(ry[j][2] * S), 1 } };
+        rg[n++] = (VkImageCopy){ .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { rx[i][0], ry[j][0], 0 },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffset = { rx[i][1], ry[j][1], 0 },
+            .extent = { (uint32_t)rx[i][2], (uint32_t)ry[j][2], 1 } };
     }
     vkCmdCopyImage(c, tgt.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)n, rg);
     layout(c, tgt.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -567,27 +572,25 @@ void gvk_present_copy(VkCommandBuffer c, VkImage dst, int x, int y, int w, int h
 }
 
 void gvk_read(int x, int y, int w, int h, unsigned *dst) {
-    if (state <= 0 || !tgt_scale || w <= 0 || h <= 0) return;
-    if (w > 1024) w = 1024;
-    if (h > 512) h = 512;
+    if (state <= 0 || !PW || w <= 0 || h <= 0) return;
     gvk_flush();
     vkDeviceWaitIdle(vkc.dev);
-    size_t need = (size_t)w * S * h * S * 4;
+    int rx[2][3], ry[2][3], pw, ph, nx = pic_runs(x, w, 1024, P.xn, P.xd, rx, &pw), ny = pic_runs(y, h, 512, P.yn, P.yd, ry, &ph);
+    size_t need = (size_t)pw * (size_t)ph * 4;
     if (rsize < need) {
         vk_free_buffer(&rbuf, &rmem, &rmap);
         if (!vk_make_buffer(need, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rbuf, &rmem, &rmap)) { vk_free_buffer(&rbuf, &rmem, &rmap); rsize = 0; return; }
         rsize = need;
     }
-    int rx[2][3], ry[2][3], nx = gv_runs(x, w, 1024, rx), ny = gv_runs(y, h, 512, ry);
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     vkResetCommandBuffer(ucb, 0); vkBeginCommandBuffer(ucb, &bi);
     layout(ucb, tgt.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     VkBufferImageCopy rg[4]; int n = 0;
-    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {   /* the pieces land in one picture w * S wide */
-        rg[n++] = (VkBufferImageCopy){ .bufferOffset = ((VkDeviceSize)ry[j][1] * S * (VkDeviceSize)(w * S) + (VkDeviceSize)rx[i][1] * S) * 4, .bufferRowLength = (uint32_t)(w * S),
-            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageOffset = { rx[i][0] * S, ry[j][0] * S, 0 },
-            .imageExtent = { (uint32_t)(rx[i][2] * S), (uint32_t)(ry[j][2] * S), 1 } };
+    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {   /* the pieces land in one picture pw wide */
+        rg[n++] = (VkBufferImageCopy){ .bufferOffset = ((VkDeviceSize)ry[j][1] * (VkDeviceSize)pw + (VkDeviceSize)rx[i][1]) * 4, .bufferRowLength = (uint32_t)pw,
+            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageOffset = { rx[i][0], ry[j][0], 0 },
+            .imageExtent = { (uint32_t)rx[i][2], (uint32_t)ry[j][2], 1 } };
     }
     vkCmdCopyImageToBuffer(ucb, tgt.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rbuf, (uint32_t)n, rg);
     layout(ucb, tgt.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,

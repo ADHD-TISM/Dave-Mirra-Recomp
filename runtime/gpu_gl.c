@@ -152,7 +152,8 @@ static const char *const fs_src =
 "}\n";
 
 static int state;                     /* 0 untried, 1 ready, -1 unavailable */
-static int S;                         /* scale of the picture */
+static PicScale P;                    /* scale of the picture */
+static int PW, PH;                    /* its size: all of vram */
 static int cur_chk;                   /* check-mask as last told to glg_mask (see there) */
 static GLuint prog, fbo, fbo_tex, sten_tex, vtex, tmp_tex; static int tmp_w, tmp_h;
 static GLint u_target, u_vram, u_pass, u_alpha;
@@ -191,20 +192,21 @@ static int setup_once(void) {
     return q ? 1 : -1;
 }
 
-int glg_init(int scale) {
+int glg_init(PicScale scale) {
+    const int w = pic_x(scale, 1024), h = pic_y(scale, 512);
     if (state < 0) return 0;
     if (state == 0) { state = setup_once(); if (state < 0) return 0; }
     GLint maxt = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxt);
-    if (maxt < 1024 * scale) { fprintf(stderr, "[gpu_gl] the graphics driver cannot make a %d pixel wide picture; using the CPU picture\n", 1024 * scale); return 0; }
+    if (maxt < w || maxt < h) { fprintf(stderr, "[gpu_gl] the graphics driver cannot make a %d pixel wide picture; using the CPU picture\n", w); return 0; }
     GLint save0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &save0);
     q_ActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, fbo_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1024 * scale, 512 * scale, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glBindTexture(GL_TEXTURE_2D, sten_tex);   /* the stencil bit is the console's mask bit (bit 15 of a vram pixel) */
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexImage2D(GL_TEXTURE_2D, 0, GLG_DEPTH24_STENCIL8, 1024 * scale, 512 * scale, 0, GLG_DEPTH_STENCIL, GLG_UNSIGNED_INT_24_8, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GLG_DEPTH24_STENCIL8, w, h, 0, GLG_DEPTH_STENCIL, GLG_UNSIGNED_INT_24_8, NULL);
     q_BindFramebuffer(GL_FRAMEBUFFER, fbo);
     q_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fbo_tex, 0);
     q_FramebufferTexture2D(GL_FRAMEBUFFER, GLG_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, sten_tex, 0);
@@ -213,13 +215,14 @@ int glg_init(int scale) {
     glBindTexture(GL_TEXTURE_2D, vtex);
     q_ActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, (GLuint)save0);
     if (st != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "[gpu_gl] the picture target (a colour texture with a depth-stencil buffer) is not usable on this driver; using the CPU picture\n");
-        if (scale <= 4) state = -1;   /* an 8x target can fail for its size alone: a smaller scale may still work, so it is not given up for good */
+        if (w <= 4096 && h <= 2048) state = -1;   /* a target above 4x can fail for its size alone: a smaller scale may still work, so it is not given up for good */
         return 0;
     }
-    S = scale; qn = 0; tmp_w = tmp_h = 0;
+    P = scale; PW = w; PH = h; qn = 0; tmp_w = tmp_h = 0;
     cur_chk = 0;   /* the stencil is new and undefined: gpu_set_scale's mask sync rebuilds it */
     dirty0 = 0; dirty1 = 511;
-    fprintf(stderr, "[gpu_gl] drawing the %dx picture on the graphics card\n", scale);
+    if (pic_is_whole(scale)) fprintf(stderr, "[gpu_gl] drawing the %dx picture on the graphics card\n", scale.xn);
+    else fprintf(stderr, "[gpu_gl] drawing the picture on the graphics card at %.3fx across, %.3fx down\n", (double)scale.xn / scale.xd, (double)scale.yn / scale.yd);
     return 1;
 }
 
@@ -231,7 +234,7 @@ void glg_dirty(int y0, int y1) {
 
 /* ------------------------------------------------------------- drawing --- */
 static GpuVerts gv;   /* the vertices of the run being drawn (gpu_emit.h); gv.fail: out of memory, the whole run is dropped */
-static void emit(const GPrim *p) { gv_emit(&gv, p, S); }
+static void emit(const GPrim *p) { gv_emit(&gv, p, P); }
 static void draw_verts(void) {
     if (gv.fail) { fprintf(stderr, "[gpu_gl] out of memory for the vertices; part of a frame is not drawn\n"); gv.fail = 0; }
     else gls_draw(GL_TRIANGLES, gv.v, gv.n);
@@ -280,15 +283,16 @@ static void draw_run(int a, int b, int pass, int blend) {
 
 /* one box that wraps neither at the source nor at the destination */
 static void copy_box(const GPrim *p, int sx, int sy, int dx, int dy, int w, int h) {   /* vram to vram, at the high resolution */
+    const int px = pic_x(P, sx), py = pic_y(P, sy), pw = pic_x(P, sx + w) - px, ph = pic_y(P, sy + h) - py;   /* the source; the destination can be a pixel longer or shorter */
     GLint save; q_ActiveTexture(GL_TEXTURE0); glGetIntegerv(GL_TEXTURE_BINDING_2D, &save);
     glBindTexture(GL_TEXTURE_2D, tmp_tex);
-    if (w * S > tmp_w || h * S > tmp_h) {
-        tmp_w = w * S > tmp_w ? w * S : tmp_w; tmp_h = h * S > tmp_h ? h * S : tmp_h;
+    if (pw > tmp_w || ph > tmp_h) {
+        tmp_w = pw > tmp_w ? pw : tmp_w; tmp_h = ph > tmp_h ? ph : tmp_h;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tmp_w, tmp_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     }
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sx * S, sy * S, w * S, h * S);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, px, py, pw, ph);
     unsigned plain = gls_plain_program();   /* the copy is a textured quad of the saved box */
     if (!plain) {   /* the game never gets here: gfx_gl_init makes this program first */
         static int said; if (!said) { said = 1; fprintf(stderr, "[gpu_gl] the copy shader is not available; copies are not drawn\n"); }
@@ -296,10 +300,10 @@ static void copy_box(const GPrim *p, int sx, int sy, int dx, int dy, int w, int 
     }
     gls_use(plain); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
     set_stencil(p);   /* the copied pixels' own bit 15 is put back by the stencil-only pass below */
-    float tx = (float)(w * S) / (float)tmp_w, ty = (float)(h * S) / (float)tmp_h;
-    float W = 1024.0f * S, H = 512.0f * S;
-    float x0 = (float)(dx * S) / W * 2 - 1, x1 = (float)((dx + w) * S) / W * 2 - 1;
-    float y0 = (float)(dy * S) / H * 2 - 1, y1 = (float)((dy + h) * S) / H * 2 - 1;
+    float tx = (float)pw / (float)tmp_w, ty = (float)ph / (float)tmp_h;
+    float W = (float)PW, H = (float)PH;
+    float x0 = (float)pic_x(P, dx) / W * 2 - 1, x1 = (float)pic_x(P, dx + w) / W * 2 - 1;
+    float y0 = (float)pic_y(P, dy) / H * 2 - 1, y1 = (float)pic_y(P, dy + h) / H * 2 - 1;
     gls_quad(x0, y0, x1, y1, 0, 0, tx, ty);
     glBindTexture(GL_TEXTURE_2D, (GLuint)save);
     q_UseProgram(prog);
@@ -387,11 +391,11 @@ static void upload_dirty(void) {
 }
 static void setup_target(void) {
     q_BindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glViewport(0, 0, 1024 * S, 512 * S);
+    glViewport(0, 0, PW, PH);
     glDisable(GL_DEPTH_TEST);
     q_UseProgram(prog);
     q_Uniform1i(u_vram, 1);
-    q_Uniform2f(u_target, 1024.0f * S, 512.0f * S);
+    q_Uniform2f(u_target, (float)PW, (float)PH);
 }
 void glg_flush(void) {
     if (state <= 0 || !qn) return;
@@ -405,7 +409,7 @@ void glg_flush(void) {
         int c[4]; cliprect(f, c);
         if (c[0] == 0 && c[1] == 0 && c[2] == 1023 && c[3] == 511) glDisable(GL_SCISSOR_TEST);
         else if (c[2] < c[0] || c[3] < c[1]) { i = j; continue; }   /* empty drawing area */
-        else { glEnable(GL_SCISSOR_TEST); glScissor(c[0] * S, c[1] * S, (c[2] - c[0] + 1) * S, (c[3] - c[1] + 1) * S); }
+        else { int x0 = pic_x(P, c[0]), y0 = pic_y(P, c[1]); glEnable(GL_SCISSOR_TEST); glScissor(x0, y0, pic_x(P, c[2] + 1) - x0, pic_y(P, c[3] + 1) - y0); }
         set_stencil(f);
         if (f->semi && f->textured) { draw_run(i, j, 1, 0); draw_run(i, j, 2, 1); }   /* opaque texels, then the translucent ones */
         else draw_run(i, j, 0, f->semi);
@@ -433,30 +437,26 @@ void glg_flush(void) {
 /* ------------------------------------------------------------- display --- */
 void glg_present(int x, int y, int w, int h) {
     if (state <= 0 || w <= 0 || h <= 0) return;
-    if (w > 1024) w = 1024;
-    if (h > 512) h = 512;
-    int rx[2][3], ry[2][3], nx = gv_runs(x, w, 1024, rx), ny = gv_runs(y, h, 512, ry);
+    int rx[2][3], ry[2][3], pw, ph, nx = pic_runs(x, w, 1024, P.xn, P.xd, rx, &pw), ny = pic_runs(y, h, 512, P.yn, P.yd, ry, &ph);
     q_ActiveTexture(GL_TEXTURE0);
     q_BindFramebuffer(GL_FRAMEBUFFER, fbo);
-    if (nx == 1 && ny == 1) glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, rx[0][0] * S, ry[0][0] * S, w * S, h * S, 0);
+    if (nx == 1 && ny == 1) glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, rx[0][0], ry[0][0], pw, ph, 0);
     else {   /* the texture is made at the full size, then filled a piece at a time */
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w * S, h * S, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, pw, ph, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
         for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
-            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, rx[i][1] * S, ry[j][1] * S, rx[i][0] * S, ry[j][0] * S, rx[i][2] * S, ry[j][2] * S);
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, rx[i][1], ry[j][1], rx[i][0], ry[j][0], rx[i][2], ry[j][2]);
     }
     q_BindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 void glg_read(int x, int y, int w, int h, unsigned *dst) {
     if (state <= 0 || w <= 0 || h <= 0) return;
-    if (w > 1024) w = 1024;
-    if (h > 512) h = 512;
-    int rx[2][3], ry[2][3], nx = gv_runs(x, w, 1024, rx), ny = gv_runs(y, h, 512, ry);
+    int rx[2][3], ry[2][3], pw, ph, nx = pic_runs(x, w, 1024, P.xn, P.xd, rx, &pw), ny = pic_runs(y, h, 512, P.yn, P.yd, ry, &ph);
     q_BindFramebuffer(GL_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glPixelStorei(GL_PACK_ROW_LENGTH, w * S);   /* the pieces land in one picture w * S wide */
+    glPixelStorei(GL_PACK_ROW_LENGTH, pw);   /* the pieces land in one picture pw wide */
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
-        glReadPixels(rx[i][0] * S, ry[j][0] * S, rx[i][2] * S, ry[j][2] * S, GL_BGRA, GL_UNSIGNED_BYTE,
-                     dst + (size_t)(ry[j][1] * S) * (size_t)(w * S) + (size_t)(rx[i][1] * S));
+        glReadPixels(rx[i][0], ry[j][0], rx[i][2], ry[j][2], GL_BGRA, GL_UNSIGNED_BYTE,
+                     dst + (size_t)ry[j][1] * (size_t)pw + (size_t)rx[i][1]);
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     q_BindFramebuffer(GL_FRAMEBUFFER, 0);
 }

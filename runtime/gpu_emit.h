@@ -1,5 +1,5 @@
-/* The vertices of one primitive, and the display-box helper, for the GPU hi-res renderers (gpu_gl.c and gpu_vk.c): the same GlsVert layout, the same positions
-   (vram pixels times the scale, triangle corners half a pixel in), the same flags for the fragment shader. Included by both files.
+/* The vertices of one primitive for the GPU hi-res renderers (gpu_gl.c and gpu_vk.c): the same GlsVert layout, the same positions
+   (vram pixels times the scale, see pic_scale.h; triangle corners half a pixel in), the same flags for the fragment shader. Included by both files.
    gv_emit appends to a GpuVerts; when it cannot grow the array it sets fail and appends nothing more, so the caller drops the whole
    run instead of drawing a half-built triangle. */
 #ifndef GPU_EMIT_H
@@ -46,23 +46,21 @@ static inline void gv_pieces(int x, int y, int w, int h, int out[4][4], int *n) 
         out[*n][0] = xs[i][0]; out[*n][1] = ys[j][0]; out[*n][2] = xs[i][1]; out[*n][3] = ys[j][1]; (*n)++;
     }
 }
-/* The display box wraps around the edges of vram like the CPU picture does (a 640 wide box starting at x 512, say): cut one axis
-   of it into the one or two runs that do not wrap. out[i] = { first vram coordinate, offset inside the box, length }. */
-static inline int gv_runs(int s, int n, int size, int out[2][3]) {
-    s &= size - 1;
-    if (n > size) n = size;
-    out[0][0] = s; out[0][1] = 0; out[0][2] = n < size - s ? n : size - s;
-    if (n <= size - s) return 1;
-    out[1][0] = 0; out[1][1] = size - s; out[1][2] = n - (size - s);
-    return 2;
-}
-static inline void gv_emit(GpuVerts *g, const GPrim *p, int scale) {
-    float s = (float)scale;
+/* a box edge in the picture; the box of a rectangle can start left of or above vram (its drawing area cuts it there) */
+static inline float gv_edge(int c, int n, int d) { return (float)(c >= 0 ? pic_at(c, n, d) : -(int)((long long)-c * n / d)); }
+/* The texel coordinate, in vram pixels, at a picture edge, for an upload: a picture pixel must show the console pixel that pic_at puts
+   there, so the pixel's own corner is looked up, moved in by half of the smallest step between corners. With d = 1 this is e / n.
+   The shader adds 0.002 before it rounds down; at an odd window size that is more than the step, so it is taken off again here. */
+static inline float gv_texel(float e, int n, int d) { return (float)(((double)e - 0.5) * d / n + 0.5 / n - (d > 1 ? 0.002 : 0.0)); }
+static inline void gv_emit(GpuVerts *g, const GPrim *p, PicScale s) {
+    const double sx = (double)s.xn / s.xd, sy = (double)s.yn / s.yd;
+#define GX(c) gv_edge(c, s.xn, s.xd)
+#define GY(c) gv_edge(c, s.yn, s.yd)
     int fl = gv_flags(p);
     switch (p->kind) {
     case GK_TRI:
         for (int i = 0; i < 3; i++)   /* the picture is sampled at pixel corners, so corners sit half a pixel in */
-            gv_vert(g, p, fl, (p->vx[i] + p->vfx[i] * 0.125f) * s + 0.5f, (p->vy[i] + p->vfy[i] * 0.125f) * s + 0.5f, (float)p->vr[i], (float)p->vg[i], (float)p->vb[i], (float)p->vu[i], (float)p->vv[i]);
+            gv_vert(g, p, fl, (float)((p->vx[i] + p->vfx[i] * 0.125) * sx + 0.5), (float)((p->vy[i] + p->vfy[i] * 0.125) * sy + 0.5), (float)p->vr[i], (float)p->vg[i], (float)p->vb[i], (float)p->vu[i], (float)p->vv[i]);
         break;
     case GK_RECT: {
         float ul = (float)p->u0, vt = (float)p->v0, ur, vb;
@@ -70,24 +68,28 @@ static inline void gv_emit(GpuVerts *g, const GPrim *p, int scale) {
         if (p->flipy) vt += 1.0f - 0.004f;
         ur = p->flipx ? ul - (float)p->w : ul + (float)p->w;
         vb = p->flipy ? vt - (float)p->h : vt + (float)p->h;
-        gv_quad(g, p, fl, p->x * s, p->y * s, (p->x + p->w) * s, (p->y + p->h) * s, (float)p->r, (float)p->g, (float)p->b, ul, vt, ur, vb);
+        gv_quad(g, p, fl, GX(p->x), GY(p->y), GX(p->x + p->w), GY(p->y + p->h), (float)p->r, (float)p->g, (float)p->b, ul, vt, ur, vb);
         break;
     }
     case GK_PIX: case GK_FILL: {
         int pc[4][4], n;
         gv_pieces(p->x, p->y, p->w, p->h, pc, &n);
         float r = (float)((p->col & 31) * 8), gr = (float)(((p->col >> 5) & 31) * 8), b = (float)(((p->col >> 10) & 31) * 8);
-        for (int i = 0; i < n; i++) gv_quad(g, p, fl, pc[i][0] * s, pc[i][1] * s, (pc[i][0] + pc[i][2]) * s, (pc[i][1] + pc[i][3]) * s, r, gr, b, 0, 0, 0, 0);
+        for (int i = 0; i < n; i++) gv_quad(g, p, fl, GX(pc[i][0]), GY(pc[i][1]), GX(pc[i][0] + pc[i][2]), GY(pc[i][1] + pc[i][3]), r, gr, b, 0, 0, 0, 0);
         break;
     }
     case GK_BLIT: {
         int pc[4][4], n;
         gv_pieces(p->x, p->y, p->w, p->h, pc, &n);
-        for (int i = 0; i < n; i++)
-            gv_quad(g, p, fl, pc[i][0] * s, pc[i][1] * s, (pc[i][0] + pc[i][2]) * s, (pc[i][1] + pc[i][3]) * s, 255, 255, 255,
-                    (float)pc[i][0], (float)pc[i][1], (float)(pc[i][0] + pc[i][2]), (float)(pc[i][1] + pc[i][3]));
+        for (int i = 0; i < n; i++) {
+            float x0 = GX(pc[i][0]), y0 = GY(pc[i][1]), x1 = GX(pc[i][0] + pc[i][2]), y1 = GY(pc[i][1] + pc[i][3]);
+            gv_quad(g, p, fl, x0, y0, x1, y1, 255, 255, 255,
+                    gv_texel(x0, s.xn, s.xd), gv_texel(y0, s.yn, s.yd), gv_texel(x1, s.xn, s.xd), gv_texel(y1, s.yn, s.yd));
+        }
         break;
     }
     }
+#undef GX
+#undef GY
 }
 #endif

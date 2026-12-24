@@ -25,31 +25,45 @@ u16 vram[512 * 1024];
    resolution, everything else is written as blocks, and the display shows it. */
 int g_gpu_scale = 1;          /* the setting: 1, 2, 4 or 8, or 0 = match the window (g_gpu_match) */
 int g_gpu_match = 1;          /* with g_gpu_scale 0: the scale the window asks for (host_common.c present sets it) */
+PicScale g_gpu_fit;           /* with g_gpu_scale 0 and the picture on the graphics card: the exact size the window asks for; xn 0 = none (use g_gpu_match) */
+int g_gpu_fit_failed;         /* the exact size could not be made: not asked for again until the window or the setting changes */
 int g_gpu_gl;                 /* 1 = at 2x / 4x, let the graphics card draw the picture (gpu_gl.c; early prototype) */
 static int glmode;            /* it is doing so now: hv is not used, the picture is a texture */
 static u16 *hv; static int hv_scale;
+static PicScale hv_pic;       /* glmode: the picture's scale; hv_scale is then its whole part down */
 #define HS hv_scale
 #define HV(x, y) hv[(size_t)((y) & (512 * HS - 1)) * (size_t)(1024 * HS) + (size_t)((x) & (1024 * HS - 1))]
 static void hi_flush(void);
 static void gl_mask_sync(void);
 const u16 *gpu_hires(int *scale) { hi_flush(); *scale = HS; return HS > 1 ? hv : NULL; }
 /* the scale when the graphics card holds the picture, else 0 (everything queued is drawn first) */
-int gpu_gl_scale(void) { if (!glmode) return 0; hi_flush(); return HS; }
+int gpu_gl_scale(PicScale *p) { if (!glmode) return 0; hi_flush(); *p = hv_pic; return HS; }
+int gpu_fitted(void) { return glmode && !pic_is_whole(hv_pic); }
 /* apply g_gpu_scale; the high-resolution copy starts as the console picture enlarged */
 int gpu_scale_now(void) { return hv_scale; }   /* 0 before gpu_init */
 void gpu_set_scale(void) {
     int s = g_gpu_scale ? g_gpu_scale : g_gpu_match;
     if (s != 2 && s != 4 && s != 8) s = 1;
-    if (s == hv_scale) return;
+    int fit = !g_gpu_scale && g_gpu_gl && g_gpu_fit.xn > 0;   /* only the graphics card draws at a scale that is not 2, 4 or 8 */
+    PicScale want = fit ? g_gpu_fit : pic_whole(s);
+    if (glmode ? pic_same(want, hv_pic) : !fit && s == hv_scale) return;
     hi_flush();
     free(hv); hv = NULL; hv_scale = 1; glmode = 0;
     g_gte_prec_live = 0;   /* gte.c keeps fractions only while a picture above 1x is drawn */
-    if (s == 1) return;
+    if (s == 1 && !fit) return;
     g_gte_prec_live = g_vertex_precision;   /* taken back below if the picture cannot be made */
-    if (g_gpu_gl && gfx->r_init(s)) {   /* the picture starts as the console picture enlarged: one copy of all of vram */
+    int on_card = g_gpu_gl && gfx->r_init(want);
+    if (!on_card && fit) {   /* no memory for that size, or no renderer: the nearest whole scale, as without the exact fit */
+        fprintf(stderr, "[scale] the graphics card cannot draw the picture at the window's own size; using %dx\n", s);
+        g_gpu_fit.xn = 0; g_gpu_fit_failed = 1;
+        want = pic_whole(s);
+        if (s == 1) { g_gte_prec_live = 0; return; }
+        on_card = gfx->r_init(want);
+    }
+    if (on_card) {   /* the picture starts as the console picture enlarged: one copy of all of vram */
         GPrim b; memset(&b, 0, sizeof b);
         b.kind = GK_BLIT; b.w = 1024; b.h = 512;
-        glmode = 1; hv_scale = s;
+        glmode = 1; hv_pic = want; hv_scale = want.yn / want.yd > 1 ? want.yn / want.yd : 1;
         gl_mask_sync();   /* glg_init has marked all of vram changed, so a stencil rebuild here reads it all */
         gfx->r_submit(&b);
         gfx->r_flush();   /* before anything queued later, which the CPU has already drawn into vram */
